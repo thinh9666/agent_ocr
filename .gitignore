@@ -1,0 +1,37 @@
+
+# Dataset
+data/
+
+# Generated outputs
+outputs/
+logs/
+runs/
+checkpoints/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Model weights
+*.pdparams
+*.pdmodel
+*.onnx
+*.pt
+*.pth
+*.safetensors
+
+# IDE
+.vscode/
+.idea/
+
+# Archives
+*.zip
