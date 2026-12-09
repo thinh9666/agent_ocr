@@ -24,6 +24,7 @@ class PaddleOCREngine(BaseOCR):
             use_doc_unwarping=True,
             use_textline_orientation=True,
             text_rec_score_thresh=0.0,
+            enable_mkldnn=False,
         )
 
     def predict(self, image_path: str | Path) -> OCRResult:
