@@ -13,16 +13,16 @@ class PaddleOCREngine(BaseOCR):
     def __init__(
         self,
         device: str = "cpu",
-        detection_model: str = "PP-OCRv5_server_det",
-        recognition_model: str = "PP-OCRv5_server_rec",
+        detection_model: str = "PP-OCRv6_medium_det",
+        recognition_model: str = "PP-OCRv6_medium_rec",
     ):
         self.model = PaddleOCR(
             device=device,
             text_detection_model_name=detection_model,
             text_recognition_model_name=recognition_model,
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=False,
+            use_doc_orientation_classify=True,
+            use_doc_unwarping=True,
+            use_textline_orientation=True,
             text_rec_score_thresh=0.0,
         )
 
