@@ -42,8 +42,12 @@ def visualize(image: Image.Image, boxes: list) -> Image.Image:
     """Draw (polygon, label, color) triples without modifying the source image."""
     canvas = image.copy()
     draw = ImageDraw.Draw(canvas)
-    font = ImageFont.load_default(size=max(10, min(24, canvas.width // 55)))
-    line_width = max(1, canvas.width // 450)
+
+    # nhỏ hơn trước
+    font = ImageFont.load_default(size=max(8, min(16, canvas.width // 85)))
+    line_width = max(1, canvas.width // 500)
+    label_padding = 2
+    gap = 4  # khoảng cách giữa label và box
 
     # Draw polygons first so that later polygon lines do not cover text labels.
     labels = []
@@ -56,11 +60,34 @@ def visualize(image: Image.Image, boxes: list) -> Image.Image:
 
     for points, label, color in labels:
         left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
-        w, h = right - left + 4, bottom - top + 4
-        x = max(0, min(min(x for x, _ in points), canvas.width - w))
-        y = max(0, min(min(y for _, y in points) - h, canvas.height - h))
+        text_w = right - left
+        text_h = bottom - top
+        w = text_w + 2 * label_padding
+        h = text_h + 2 * label_padding
+
+        min_x = min(x for x, _ in points)
+        min_y = min(y for _, y in points)
+        max_y = max(y for _, y in points)
+
+        # đặt label bên trái box, canh giữa theo chiều dọc
+        x = min_x - w - gap
+        y = round((min_y + max_y) / 2 - h / 2)
+
+        # nếu bị tràn bên trái thì fallback sang phía trên
+        if x < 0:
+            x = max(0, min(min_x, canvas.width - w))
+            y = max(0, min(min_y - h - gap, canvas.height - h))
+        else:
+            y = max(0, min(y, canvas.height - h))
+
         draw.rectangle((x, y, x + w, y + h), fill=color)
-        draw.text((x + 2 - left, y + 2 - top), label, font=font, fill="white")
+        draw.text(
+            (x + label_padding - left, y + label_padding - top),
+            label,
+            font=font,
+            fill="white",
+        )
+
     return canvas
 
 
