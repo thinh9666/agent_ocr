@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_ROOT = REPO_ROOT / "artifacts" / "ocr_run"
@@ -29,11 +29,12 @@ def save_json(path: Path, payload: dict) -> None:
 
 
 def save_image(image: Image.Image, path: Path) -> None:
+    #atomic write
     temporary_path = path.with_suffix(".tmp" + path.suffix)
-    if path.suffix == ".jpg":
+    if path.suffix == ".jpg": #only apply for ori and ocr, 
         image.save(temporary_path, quality=95, subsampling=0)
     else:
-        image.save(temporary_path)
+        image.save(temporary_path)#processed image is  applied here for SDMG
     temporary_path.replace(path)
 
 
@@ -72,6 +73,9 @@ def confidence_color(score: float) -> str:
 
 
 def predict_with_processed_image(engine, image_path: Path, original_size: tuple[int, int]):
+    '''
+        return OCRResult and ndarray of preprocessed image
+    '''
     """Use the same raw PaddleOCR output as test_ocr.py, with one model call."""
     start = perf_counter()
     results = list(engine.model.predict(str(image_path)))
@@ -81,10 +85,12 @@ def predict_with_processed_image(engine, image_path: Path, original_size: tuple[
     raw = results[0]
     # This is the exact document-preprocessed canvas used for rec_polys.
     # PaddleX exposes output_img in BGR (as in the existing test_ocr.py).
-    processed = raw["doc_preprocessor_res"]["output_img"]
+    processed = raw["doc_preprocessor_res"]["output_img"] #np.array
+    #preprocessed image
     if processed.ndim != 3 or processed.shape[2] != 3:
         raise ValueError(f"Expected a BGR image, got shape {processed.shape}")
     processed_image = Image.fromarray(processed[:, :, ::-1].copy()).convert("RGB")
+    #convert to RGB
     regions = [
         OCRRegion(
             region_id=index,
@@ -94,6 +100,7 @@ def predict_with_processed_image(engine, image_path: Path, original_size: tuple[
         )
         for index, (text, score, polygon) in enumerate(
             zip(raw["rec_texts"], raw["rec_scores"], raw["rec_polys"], strict=True),
+            #iterate until shortest iterator finishes
             start=1,
         )
     ]
@@ -138,9 +145,18 @@ def is_complete(paths: dict[str, Path], split: str, sample: WildReceiptSample, i
 def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths: dict[str, Path]):
     paths["full"].parent.mkdir(parents=True, exist_ok=True)
     # The full JSON is the completion marker. An interrupted run is retried.
-    paths["full"].unlink(missing_ok=True)
+    paths["full"].unlink(missing_ok=True) #delete file in path despite FileNotFoundError
     with Image.open(sample.image_path) as image:
-        original = image.convert("RGB")
+        original = ImageOps.exif_transpose(image).convert("RGB")
+    '''
+    sample:
+    class WildReceiptSample:
+        image_path : Path
+        file_name : str
+        width: int 
+        height: int
+        annotations: list[WildReceiptAnnotation]
+    '''
     if original.size != (sample.width, sample.height):
         raise ValueError(
             f"Image size {original.size} differs from annotation size "
@@ -149,14 +165,15 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
 
     # Inference uses the original image file only, never ground truth.
     result, processed = predict_with_processed_image(engine, sample.image_path, original.size)
-
+    #result is OCRResult and processed is ndarray of preprocessed image
     ori_text = {}
     gt_boxes = []
+    #sample: WildReceiptSample
     for box_id, annotation in enumerate(sample.annotations, start=1):
         ori_text[str(box_id)] = annotation.text
         gt_boxes.append((
-            annotation.polygon,
-            f"{box_id}, {annotation.label}",
+            annotation.polygon, #list[tuple[float,float]]
+            f"{box_id}, {annotation.label}", #1, 26
             GT_COLORS[annotation.label % len(GT_COLORS)],
         ))
 
@@ -176,7 +193,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
     save_image(processed, paths["processed_image"])
     save_json(paths["ori_text"], ori_text)
     save_json(paths["ocr_text"], ocr_text)
-
+    #resykt: OCRResult
     payload = result.to_dict()
     payload.update(
         output_version=OUTPUT_VERSION,
@@ -194,7 +211,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
     for region, record in zip(result.regions, payload["regions"], strict=True):
         record["bbox"] = list(region.bbox)
     save_json(paths["full"], payload)
-    return result
+    return result #OCRResult
 
 
 def main() -> None:
@@ -211,7 +228,7 @@ def main() -> None:
         (split, sample)
         for split in ("train", "test")
         for sample in WildReceiptDataset(split=split, validate_images=False)
-    ][:args.limit]
+    ][:args.limit] #[("train"/"test", WildReceiptSample),.....] 
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     succeeded = skipped = 0
     errors = []
@@ -219,7 +236,18 @@ def main() -> None:
 
     for index, (split, sample) in enumerate(samples, start=1):
         paths = output_paths(index)
+        '''
+        {
+            "ori_image": directory / f"{index}_ori.jpg",
+            "ocr_image": directory / f"{index}_ocr.jpg",
+            "ori_text": directory / f"{index}_ori.json",
+            "ocr_text": directory / f"{index}_ocr.json",
+            "processed_image": directory / f"{index}_processed.png",
+            "full": directory / "ocr_run.json",
+        }
+        '''
         print(f"[{index}/{len(samples)}] [{split}] {sample.file_name}", flush=True)
+        #1 train image_001.jpg
         try:
             if not args.overwrite and is_complete(paths, split, sample, index):
                 skipped += 1
