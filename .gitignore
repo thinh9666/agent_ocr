@@ -3,6 +3,7 @@
 data/
 
 # Generated outputs
+artifacts/
 outputs/
 logs/
 runs/
