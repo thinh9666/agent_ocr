@@ -66,10 +66,13 @@ def visualize(ocr: OCRResult, closed: KIEResult, opened: KIEResult) -> Image.Ima
     labels = {n.region_id: f'[{n.region_id}] {n.label_name} {n.confidence:.2f}'
               for n in closed.nodes}
     gap = 4
+    label_padding = 2
+    label_bounds = {rid: probe.textbbox((0, 0), label, font=font)
+                    for rid, label in labels.items()}
     # Add only the left padding needed to keep labels inside the canvas.
     gutter = max(0, max(
-        (int(probe.textlength(labels[r.region_id], font=font) + 0.999)
-         + gap + 2 - int(r.bbox[0]) for r in ocr.regions),
+        (label_bounds[r.region_id][2] - label_bounds[r.region_id][0]
+         + 2 * label_padding + gap + 2 - int(r.bbox[0]) for r in ocr.regions),
         default=0,
     ))
     canvas = Image.new('RGB', (gutter + image.width, image.height), 'white')
@@ -92,19 +95,24 @@ def visualize(ocr: OCRResult, closed: KIEResult, opened: KIEResult) -> Image.Ima
         draw.polygon([(tx, ty)] + [(tx - length * cos(angle + offset),
                      ty - length * sin(angle + offset)) for offset in (-pi/6, pi/6)], fill=color)
 
-    # Draw boxes and their labels directly beside them, without leader lines.
+    # Draw all boxes first, then labels so box outlines cannot cover text.
+    label_boxes = []
     for r in ocr.regions:
         n = nodes[r.region_id]
         color = '#64748b' if n.label_id == 0 else PALETTE[(n.label_id - 1) % len(PALETTE)]
         x1, y1, x2, y2 = r.bbox
         draw.rectangle((x1 + gutter, y1, x2 + gutter, y2), outline=color, width=width)
-        label = labels[r.region_id]
+        label_boxes.append((x1 + gutter, y1, y2, labels[r.region_id], color))
+
+    for x1, y1, y2, label, color in label_boxes:
         left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
-        text_x = x1 + gutter - gap - right
-        text_y = (y1 + y2 - top - bottom) / 2
-        text_y = max(-top, min(text_y, canvas.height - bottom))
-        draw.text((text_x, text_y), label, font=font, fill=color,
-                  stroke_width=1, stroke_fill='white')
+        w = right - left + 2 * label_padding
+        h = bottom - top + 2 * label_padding
+        x = round(x1 - w - gap)
+        y = max(0, min(round((y1 + y2 - h) / 2), canvas.height - h))
+        draw.rectangle((x, y, x + w, y + h), fill=color)
+        draw.text((x + label_padding - left, y + label_padding - top),
+                  label, font=font, fill='white')
     return canvas
 
 
