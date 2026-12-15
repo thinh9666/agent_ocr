@@ -63,7 +63,7 @@ def visualize(ocr: OCRResult, closed: KIEResult, opened: KIEResult) -> Image.Ima
         font = ImageFont.load_default()
 
     probe = ImageDraw.Draw(image)
-    labels = {n.region_id: f'[{n.region_id}] {n.label_name} {n.confidence:.2f}'
+    labels = {n.region_id: str(n.label_id)
               for n in closed.nodes}
     gap = 4
     label_padding = 2
@@ -156,6 +156,19 @@ def save_sample(directory: Path , closed_engine: SDMGREngine, open_engine: SDMGR
         'closedset': {**closed.to_dict(), 'model': closed_engine.config_path},
         'openset': {**opened.to_dict(), 'model': open_engine.config_path},
     }
+    # Export one predicted open-set connection per line as a valid JSON array.
+    texts = {r.region_id: r.text for r in ocr.regions}
+    connections = [[texts[e.source_id], texts[e.target_id]] for e in opened.edges]
+    connection_lines = ',\n'.join(
+        '  ' + json.dumps(pair, ensure_ascii=False) for pair in connections
+    )
+    connection_temp = output / 'connection.tmp.json'
+    connection_temp.write_text(
+        '[\n' + connection_lines + '\n]\n' if connections else '[]\n',
+        encoding='utf-8',
+    )
+    connection_temp.replace(output / 'connection.json')
+
     temp = output / 'result.tmp.json'
     temp.write_text(json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
     temp.replace(marker)
@@ -198,7 +211,7 @@ def main() -> None:
     for directory in directories:
         output = OUTPUT_ROOT / directory.name
         ## Path("artifacts/kie/1")
-        if not args.overwrite and all((output / name).is_file() for name in ('result.json', 'visualization.png', 'preprocessed.png')):
+        if not args.overwrite and all((output / name).is_file() for name in ('result.json', 'visualization.png', 'preprocessed.png', 'connection.json')):
             print(f'[{directory.name}] Skipped (use --overwrite to rerun)', flush=True)
             continue
         try:
