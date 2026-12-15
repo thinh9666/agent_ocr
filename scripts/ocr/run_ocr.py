@@ -200,7 +200,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
         ori_text[str(box_id)] = annotation.text
         gt_boxes.append((
             annotation.polygon, #list[tuple[float,float]]
-            f"{box_id}, {annotation.label}", #1, 26
+            str(annotation.label), #1, 26
             GT_COLORS[annotation.label % len(GT_COLORS)],
         ))
 
@@ -210,7 +210,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
         ocr_text[str(region.region_id)] = region.text
         ocr_boxes.append((
             region.polygon,
-            f"{region.region_id}, {region.confidence:.2f}",
+            str(region.region_id),
             confidence_color(region.confidence),
         ))
 
