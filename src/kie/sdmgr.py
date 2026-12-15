@@ -1,4 +1,3 @@
-from hashlib import sha256
 import json
 from math import atan2, cos, sin, pi
 from pathlib import Path
@@ -144,7 +143,12 @@ class SDMGREngine(BaseKIEEngine):
             if i != j and int(labels[i][j]) == 1
         ]
 
-    def predict(self, ocr_result: OCRResult) -> KIEResult:
+    def predict(
+        self, ocr_result: OCRResult, *, sample_id: int | None = None
+    ) -> KIEResult:
+        if self.save_artifacts:
+            self._validate_sample_id(sample_id)
+
         start = perf_counter()
         image_path = self._resolve_path(ocr_result.image_path)
         if not image_path.is_file():
@@ -165,22 +169,25 @@ class SDMGREngine(BaseKIEEngine):
         result.elapsed_time = perf_counter() - start
 
         if self.save_artifacts:
-            self.visualize(ocr_result, result)
+            self.visualize(ocr_result, result, sample_id=sample_id)
 
         return result
 
-    def visualize(self, ocr_result: OCRResult, result: KIEResult) -> Path:
-        """Save boxes, labelled visualization and JSON without changing the source."""
+    @staticmethod
+    def _validate_sample_id(sample_id: int | None) -> int:
+        if type(sample_id) is not int or sample_id < 1:
+            raise ValueError("Provide the positive sample_id from ocr_run.json.")
+        return sample_id
+
+    def visualize(
+        self, ocr_result: OCRResult, result: KIEResult, *, sample_id: int | None = None
+    ) -> Path:
+        """Save numbered artifacts using the original OCR run's sample ID."""
         from PIL import Image, ImageDraw, ImageFont
 
+        sample_id = self._validate_sample_id(sample_id)
         image_path = self._resolve_path(ocr_result.image_path)
-        try:
-            identity = image_path.relative_to(REPO_ROOT).as_posix()
-        except ValueError:
-            identity = image_path.as_posix()
-
-        digest = sha256(identity.encode("utf-8")).hexdigest()[:12]
-        output_dir = ARTIFACTS_DIR / self.mode / f"{image_path.stem}_{digest}"
+        output_dir = ARTIFACTS_DIR / self.mode / str(sample_id)
         output_dir.mkdir(parents=True, exist_ok=True)
 
         with Image.open(image_path) as source:
@@ -279,6 +286,7 @@ class SDMGREngine(BaseKIEEngine):
 
         # Retain original OCR geometry and model predictions for debugging.
         payload = {
+            "sample_id": sample_id,
             "mode": self.mode,
             "model": self.config_path,
             **result.to_dict(),
