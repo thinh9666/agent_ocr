@@ -1,6 +1,7 @@
 """Run both SDMGR models on cached OCR results and save combined artifacts."""
 import argparse
 import json
+import shutil
 import sys
 from math import atan2, cos, sin, pi
 from pathlib import Path
@@ -129,11 +130,16 @@ def save_sample(directory: Path , closed_engine: SDMGREngine, open_engine: SDMGR
     image = visualize(ocr, closed, opened)
     image.save(output / 'visualization.tmp.png')
     (output / 'visualization.tmp.png').replace(output / 'visualization.png')
+    # Preserve the exact preprocessed image used for inference.
+    processed = output / 'preprocessed.png'
+    temp_processed = output / 'preprocessed.tmp.png'
+    shutil.copyfile(ocr.image_path, temp_processed)
+    temp_processed.replace(processed)
     record = {
         'sample_id': sample_id,
         'split': payload['split'],
         'file_name': payload['file_name'],
-        'processed_image_path': Path(ocr.image_path).relative_to(REPO_ROOT).as_posix(),
+        'processed_image_path': processed.relative_to(REPO_ROOT).as_posix(),
         'image_width': ocr.image_width,
         'image_height': ocr.image_height,
         'polygon_coordinate_space': 'OCR preprocessed image',
@@ -184,7 +190,7 @@ def main() -> None:
     for directory in directories:
         output = OUTPUT_ROOT / directory.name
         ## Path("artifacts/kie/1")
-        if not args.overwrite and all((output / name).is_file() for name in ('result.json', 'visualization.png')):
+        if not args.overwrite and all((output / name).is_file() for name in ('result.json', 'visualization.png', 'preprocessed.png')):
             print(f'[{directory.name}] Skipped (use --overwrite to rerun)', flush=True)
             continue
         try:
