@@ -145,12 +145,15 @@ class SDMGREngine(BaseKIEEngine):
 
     def predict(
         self, ocr_result: OCRResult, *, sample_id: int | None = None
+    #* means all the following parameter has to be clearly named
     ) -> KIEResult:
         if self.save_artifacts:
             self._validate_sample_id(sample_id)
 
         start = perf_counter()
         image_path = self._resolve_path(ocr_result.image_path)
+        #"data/wildreceipt/image_files/image_1/123/abc.jpg"
+
         if not image_path.is_file():
             raise FileNotFoundError(image_path)
 
@@ -162,9 +165,12 @@ class SDMGREngine(BaseKIEEngine):
                 return_vis=False,
                 progress_bar=False,
             )["predictions"][0]
-
+            #if return_vis= True, there will exist ["visualization
+            # [0] because we only input 1 image
             result.nodes = self._parse_nodes(prediction, ocr_result)
             result.edges = self._parse_edges(prediction, ocr_result)
+            #list of KIENode
+            #list of KIEEdge
 
         result.elapsed_time = perf_counter() - start
 
@@ -172,6 +178,7 @@ class SDMGREngine(BaseKIEEngine):
             self.visualize(ocr_result, result, sample_id=sample_id)
 
         return result
+        #KIEResult
 
     @staticmethod
     def _validate_sample_id(sample_id: int | None) -> int:
@@ -186,15 +193,34 @@ class SDMGREngine(BaseKIEEngine):
         from PIL import Image, ImageDraw, ImageFont
 
         sample_id = self._validate_sample_id(sample_id)
+        #make sure id is int
+
         image_path = self._resolve_path(ocr_result.image_path)
+        #C:\AI-ENGINEER\agent_ocr\agent_ocr\artifacts\ocr_run\1\1_processed.png
+
         output_dir = ARTIFACTS_DIR / self.mode / str(sample_id)
+        #output_dir = REPO_ROOT / "artifacts" / "kie" / "train" / 1
         output_dir.mkdir(parents=True, exist_ok=True)
 
         with Image.open(image_path) as source:
             image = source.convert("RGB")
+        #C:\AI-ENGINEER\agent_ocr\agent_ocr\artifacts\ocr_run\1\1_processed.png
 
         regions = {region.region_id: region for region in ocr_result.regions}
+        '''
+        regions = {
+            1: OCRRegion(region_id=1, text="Total", polygon=[(10, 20), (60, 20), (60, 40), (10, 40)], confidence=0.98),
+            2: OCRRegion(region_id=2, text="25.00", polygon=[(100, 20), (150, 20), (150, 40), (100, 40)], confidence=0.95),
+        }
+        '''
         nodes = {node.region_id: node for node in result.nodes}
+        '''
+        {
+            1: KIENode(region_id=1, label_id=2, label_name="value", confidence=0.98),
+            2: KIENode(region_id=2, label_id=1, label_name="key", confidence=0.95),
+            3: KIENode(region_id=3, label_id=2, label_name="value", confidence=0.92)
+        }
+        '''
         font_size = max(12, min(24, image.width // 45))
         try:
             font = ImageFont.truetype("DejaVuSans.ttf", font_size)
