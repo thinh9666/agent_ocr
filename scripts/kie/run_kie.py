@@ -60,23 +60,23 @@ def visualize(ocr: OCRResult, closed: KIEResult, opened: KIEResult) -> Image.Ima
         font = ImageFont.truetype('DejaVuSans.ttf', font_size)
     except OSError:
         font = ImageFont.load_default()
+
     probe = ImageDraw.Draw(image)
     labels = {n.region_id: f'[{n.region_id}] {n.label_name} {n.confidence:.2f}'
               for n in closed.nodes}
-    # Put labels in a left gutter, linked to their boxes, to preserve receipt text.
-    label_width = max((probe.textbbox((0, 0), s, font=font)[2] for s in labels.values()), default=0)
-    gutter = max(70, label_width + 35)
-    row_height = font_size + 10
-    positions = {}
-    next_y = 6
-    for r in sorted(ocr.regions, key=lambda r: (r.center[1], r.center[0])):
-        y = max(next_y, int(r.center[1] - row_height / 2))
-        positions[r.region_id] = y
-        next_y = y + row_height
-    canvas = Image.new('RGB', (gutter + image.width, max(image.height, next_y + 6)), 'white')
+    gap = 4
+    # Add only the left padding needed to keep labels inside the canvas.
+    gutter = max(0, max(
+        (int(probe.textlength(labels[r.region_id], font=font) + 0.999)
+         + gap + 2 - int(r.bbox[0]) for r in ocr.regions),
+        default=0,
+    ))
+    canvas = Image.new('RGB', (gutter + image.width, image.height), 'white')
     canvas.paste(image, (gutter, 0))
     draw = ImageDraw.Draw(canvas)
     width = max(2, image.width // 450)
+
+    # Only open-set relations get arrows.
     for edge in opened.edges:
         sx, sy = regions[edge.source_id].center
         tx, ty = regions[edge.target_id].center
@@ -90,17 +90,20 @@ def visualize(ocr: OCRResult, closed: KIEResult, opened: KIEResult) -> Image.Ima
         length = max(8, width * 4)
         draw.polygon([(tx, ty)] + [(tx - length * cos(angle + offset),
                      ty - length * sin(angle + offset)) for offset in (-pi/6, pi/6)], fill=color)
+
+    # Draw boxes and their labels directly beside them, without leader lines.
     for r in ocr.regions:
         n = nodes[r.region_id]
         color = '#64748b' if n.label_id == 0 else PALETTE[(n.label_id - 1) % len(PALETTE)]
         x1, y1, x2, y2 = r.bbox
         draw.rectangle((x1 + gutter, y1, x2 + gutter, y2), outline=color, width=width)
-        y = positions[r.region_id]
         label = labels[r.region_id]
-        right = draw.textbbox((6, y), label, font=font)[2]
-        draw.line((right + 5, y + row_height/2, gutter - 4, y + row_height/2,
-                   x1 + gutter, (y1+y2)/2), fill=color, width=1)
-        draw.text((6, y), label, font=font, fill=color)
+        left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
+        text_x = x1 + gutter - gap - right
+        text_y = (y1 + y2 - top - bottom) / 2
+        text_y = max(-top, min(text_y, canvas.height - bottom))
+        draw.text((text_x, text_y), label, font=font, fill=color,
+                  stroke_width=1, stroke_fill='white')
     return canvas
 
 
