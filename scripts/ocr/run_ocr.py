@@ -38,55 +38,52 @@ def save_image(image: Image.Image, path: Path) -> None:
     temporary_path.replace(path)
 
 
+BOX_ID_COLOR = "#2563eb"
+CLASS_ID_COLOR = "#dc2626"
+
+
 def visualize(image: Image.Image, boxes: list) -> Image.Image:
-    """Draw (polygon, label, color) triples without modifying the source image."""
+    """Draw polygon outlines and colored labels, ordered left to right."""
     canvas = image.copy()
     draw = ImageDraw.Draw(canvas)
-
-    # nhỏ hơn trước
     font = ImageFont.load_default(size=max(8, min(16, canvas.width // 85)))
     line_width = max(1, canvas.width // 500)
-    label_padding = 2
-    gap = 4  # khoảng cách giữa label và box
+    padding = 2
+    gap = 4
+    badge_gap = 2
 
-    # Draw polygons first so that later polygon lines do not cover text labels.
     labels = []
-    for polygon, label, color in boxes:
+    for polygon, badges, color in boxes:
         points = [(round(x), round(y)) for x, y in polygon]
         if len(points) < 3:
-            raise ValueError(f"Invalid polygon for box {label}")
+            raise ValueError(f"Invalid polygon for box {badges}")
         draw.line(points + [points[0]], fill=color, width=line_width)
-        labels.append((points, label, color))
+        labels.append((points, badges))
 
-    for points, label, color in labels:
-        left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
-        text_w = right - left
-        text_h = bottom - top
-        w = text_w + 2 * label_padding
-        h = text_h + 2 * label_padding
-
+    for points, badges in labels:
+        measured = []
+        for label, color in badges:
+            left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
+            measured.append((label, color, left, top,
+                             right - left + 2 * padding,
+                             bottom - top + 2 * padding))
+        w = sum(item[4] for item in measured) + badge_gap * (len(measured) - 1)
+        h = max(item[5] for item in measured)
         min_x = min(x for x, _ in points)
         min_y = min(y for _, y in points)
         max_y = max(y for _, y in points)
-
-        # đặt label bên trái box, canh giữa theo chiều dọc
         x = min_x - w - gap
-        y = round((min_y + max_y) / 2 - h / 2)
-
-        # nếu bị tràn bên trái thì fallback sang phía trên
+        y = round((min_y + max_y - h) / 2)
         if x < 0:
             x = max(0, min(min_x, canvas.width - w))
-            y = max(0, min(min_y - h - gap, canvas.height - h))
-        else:
-            y = max(0, min(y, canvas.height - h))
+            y = min_y - h - gap
+        y = max(0, min(y, canvas.height - h))
 
-        draw.rectangle((x, y, x + w, y + h), fill=color)
-        draw.text(
-            (x + label_padding - left, y + label_padding - top),
-            label,
-            font=font,
-            fill="white",
-        )
+        for label, color, left, top, bw, bh in measured:
+            draw.rectangle((x, y, x + bw - 1, y + h - 1), fill=color)
+            draw.text((x + padding - left, y + (h - bh) // 2 + padding - top),
+                      label, font=font, fill="white")
+            x += bw + badge_gap
 
     return canvas
 
@@ -200,7 +197,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
         ori_text[str(box_id)] = annotation.text
         gt_boxes.append((
             annotation.polygon, #list[tuple[float,float]]
-            str(annotation.label), #1, 26
+            [(str(annotation.label), CLASS_ID_COLOR), (str(box_id), BOX_ID_COLOR)],
             GT_COLORS[annotation.label % len(GT_COLORS)],
         ))
 
@@ -210,7 +207,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
         ocr_text[str(region.region_id)] = region.text
         ocr_boxes.append((
             region.polygon,
-            str(region.region_id),
+            [(str(region.region_id), BOX_ID_COLOR)],
             confidence_color(region.confidence),
         ))
 

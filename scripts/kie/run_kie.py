@@ -143,6 +143,14 @@ def save_sample(directory: Path , closed_engine: SDMGREngine, open_engine: SDMGR
     temp_processed = output / 'preprocessed.tmp.png'
     shutil.copyfile(ocr.image_path, temp_processed)
     temp_processed.replace(processed)
+    # Preserve the original OCR ground-truth visualization for comparison only.
+    # This image is never passed to either KIE model.
+    original_source = directory / f'{sample_id}_ori.jpg'
+    with Image.open(original_source) as source:
+        original = source.convert('RGB')
+    original_temp = output / 'original.tmp.png'
+    original.save(original_temp)
+    original_temp.replace(output / 'original.png')
     record = {
         'sample_id': sample_id,
         'split': payload['split'],
@@ -211,7 +219,7 @@ def main() -> None:
     for directory in directories:
         output = OUTPUT_ROOT / directory.name
         ## Path("artifacts/kie/1")
-        if not args.overwrite and all((output / name).is_file() for name in ('result.json', 'visualization.png', 'preprocessed.png', 'connection.json')):
+        if not args.overwrite and all((output / name).is_file() for name in ('result.json', 'visualization.png', 'preprocessed.png', 'connection.json', 'original.png')):
             print(f'[{directory.name}] Skipped (use --overwrite to rerun)', flush=True)
             continue
         try:
