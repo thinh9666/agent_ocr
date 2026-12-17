@@ -258,8 +258,11 @@ def main() -> None:
     parser.add_argument("--textline-orientation", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_ROOT)
     args = parser.parse_args()
-    output_root = (REPO_ROOT / args.output_dir).resolve()
-    if not output_root.is_relative_to(REPO_ROOT / "artifacts"):
+    output_root = REPO_ROOT / args.output_dir
+    artifacts_root = REPO_ROOT / "artifacts"
+    if (not output_root.is_relative_to(artifacts_root)
+            or ".." in output_root.parts
+            or not output_root.resolve().is_relative_to(artifacts_root.resolve())):
         parser.error("--output-dir must be inside artifacts/")
     preprocessing = {
         "use_doc_orientation_classify": args.doc_orientation,
