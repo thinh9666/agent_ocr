@@ -15,14 +15,17 @@ class PaddleOCREngine(BaseOCR):
         device: str = "cpu",
         detection_model: str = "PP-OCRv6_medium_det",
         recognition_model: str = "PP-OCRv6_medium_rec",
+        use_doc_orientation_classify: bool = True,
+        use_doc_unwarping: bool = True,
+        use_textline_orientation: bool = True,
     ):
         self.model = PaddleOCR(
             device=device,
             text_detection_model_name=detection_model,
             text_recognition_model_name=recognition_model,
-            use_doc_orientation_classify=True,
-            use_doc_unwarping=True,
-            use_textline_orientation=True,
+            use_doc_orientation_classify=use_doc_orientation_classify,
+            use_doc_unwarping=use_doc_unwarping,
+            use_textline_orientation=use_textline_orientation,
             text_rec_score_thresh=0.0,
             enable_mkldnn=False,
         )
