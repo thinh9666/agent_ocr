@@ -183,12 +183,20 @@ def save_sample(directory: Path , closed_engine: SDMGREngine, open_engine: SDMGR
 
 
 def main() -> None:
+    global OCR_ROOT, OUTPUT_ROOT
+
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ocr-root', type=Path, default=OCR_ROOT,
+                        help='OCR artifacts directory (relative to repository root or absolute)')
+    parser.add_argument('--output-root', type=Path, default=OUTPUT_ROOT,
+                        help='KIE output directory (relative to repository root or absolute)')
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--sample-id', type=int, nargs='+')
     parser.add_argument('--overwrite', action='store_true')
     args = parser.parse_args()
+    OCR_ROOT = (REPO_ROOT / args.ocr_root).resolve()
+    OUTPUT_ROOT = (REPO_ROOT / args.output_root).resolve()
     if args.limit is not None and args.limit < 1:
         parser.error('--limit must be positive')
     if args.sample_id and any(i < 1 for i in args.sample_id):
