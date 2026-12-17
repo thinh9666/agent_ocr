@@ -155,7 +155,8 @@ def save_sample(directory: Path , closed_engine: SDMGREngine, open_engine: SDMGR
         'sample_id': sample_id,
         'split': payload['split'],
         'file_name': payload['file_name'],
-        'processed_image_path': processed.relative_to(REPO_ROOT).as_posix(),
+        'processed_image_path': (processed.relative_to(REPO_ROOT).as_posix()
+                                 if processed.is_relative_to(REPO_ROOT) else processed.as_posix()),
         'image_width': ocr.image_width,
         'image_height': ocr.image_height,
         'polygon_coordinate_space': 'OCR preprocessed image',
@@ -195,8 +196,8 @@ def main() -> None:
     parser.add_argument('--sample-id', type=int, nargs='+')
     parser.add_argument('--overwrite', action='store_true')
     args = parser.parse_args()
-    OCR_ROOT = (REPO_ROOT / args.ocr_root).resolve()
-    OUTPUT_ROOT = (REPO_ROOT / args.output_root).resolve()
+    OCR_ROOT = REPO_ROOT / args.ocr_root
+    OUTPUT_ROOT = REPO_ROOT / args.output_root
     if args.limit is not None and args.limit < 1:
         parser.error('--limit must be positive')
     if args.sample_id and any(i < 1 for i in args.sample_id):
