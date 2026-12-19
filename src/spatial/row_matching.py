@@ -55,6 +55,7 @@ def compute_geometry(region: dict[str, Any]) -> BoxGeometry:
     ux = ((p1[0] - p0[0]) + (p2[0] - p3[0])) / 2
     uy = ((p1[1] - p0[1]) + (p2[1] - p3[1])) / 2
     length = hypot(ux, uy)
+    #(ux, uy) là vector chỉ phương
 
     if length <= 0:
         raise ValueError(f"Region {region_id}: degenerate direction vector.")
@@ -63,7 +64,7 @@ def compute_geometry(region: dict[str, Any]) -> BoxGeometry:
     if ux < 0:
         ux, uy = -ux, -uy
 
-    normal = (-uy, ux)
+    normal = (-uy, ux) #vector pháp tuyến
 
     # True height along the box normal, not the axis-aligned bbox height.
     projections = [x * normal[0] + y * normal[1] for x, y in points]
@@ -73,6 +74,7 @@ def compute_geometry(region: dict[str, Any]) -> BoxGeometry:
         raise ValueError(f"Region {region_id}: degenerate polygon height.")
 
     return BoxGeometry(region_id, center, (ux, uy), normal, height)
+    #region_id, center, vtcp , vtpt, height
 
 
 def perpendicular_distance(box_a: BoxGeometry, box_b: BoxGeometry) -> float:
@@ -81,14 +83,6 @@ def perpendicular_distance(box_a: BoxGeometry, box_b: BoxGeometry) -> float:
     dy = box_b.center[1] - box_a.center[1]
     nx, ny = box_a.normal
     return abs(dx * nx + dy * ny)
-
-
-def normalized_distance(box_a: BoxGeometry, box_b: BoxGeometry) -> float:
-    """Normalize the perpendicular distance by the mean box height."""
-    return perpendicular_distance(box_a, box_b) / (
-        (box_a.height + box_b.height) / 2
-    )
-
 
 def center_distance_squared(box_a: BoxGeometry, box_b: BoxGeometry) -> float:
     """Squared Euclidean distance; enough for ranking candidates."""
@@ -102,14 +96,7 @@ def _validate_threshold(threshold: float) -> None:
         raise ValueError("threshold must be finite and non-negative.")
 
 
-def is_same_row(
-    box_a: BoxGeometry,
-    box_b: BoxGeometry,
-    threshold: float = DEFAULT_THRESHOLD,
-) -> bool:
-    """Check alignment relative to A's direction (not symmetric)."""
-    _validate_threshold(threshold)
-    return normalized_distance(box_a, box_b) <= threshold
+
 
 
 def find_right_neighbor(
@@ -124,10 +111,11 @@ def find_right_neighbor(
     ranked = [
         (center_distance_squared(anchor, candidate), candidate)
         for candidate in candidates
-        if candidate.center[0] > anchor.center[0]
+        if candidate.center[0] > anchor.center[0] #skip if has the same x
         and candidate.region_id != anchor.region_id
     ]
     ranked.sort(key=lambda entry: (entry[0], entry[1].region_id))
+    #sort by distance between anchor center and candidate center
 
     for distance_squared, candidate in ranked:
         distance = perpendicular_distance(anchor, candidate)
@@ -152,11 +140,15 @@ def build_connections(
     """Create at most one outgoing connection per box."""
     _validate_threshold(threshold)
     ordered = sorted(boxes, key=lambda box: (box.center[0], box.region_id))
+    #sort từ trái sang phải, từ trên xuống dưới theo tâm
+
     if len({box.region_id for box in ordered}) != len(ordered):
         raise ValueError("Duplicate region IDs.")
+    #check if exist duplicate region id box
 
     connections = []
     for index, anchor in enumerate(ordered):
+        #1, BoxGeometry
         # Earlier boxes cannot lie strictly to the right of this anchor.
         connection = find_right_neighbor(anchor, ordered[index + 1:], threshold)
         if connection is not None:
@@ -238,6 +230,8 @@ def match_rows(
     """Turn an existing OCR/KIE result.json into JSON-serializable row groups."""
     _validate_threshold(threshold)
     boxes = [compute_geometry(region) for region in result["regions"]]
+    #list[BoxGeometry]
+
     connections = build_connections(boxes, threshold)
 
     return {
