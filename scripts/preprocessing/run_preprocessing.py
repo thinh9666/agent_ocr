@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 import cv2
@@ -33,22 +34,30 @@ def preprocess(
 
 
 def main() -> None:
-    if not DATA.is_dir():
-        raise FileNotFoundError(DATA)
-    images = sorted(p for p in DATA.rglob('*') if p.is_file() and p.suffix.lower() in EXTENSIONS)
+    parser = argparse.ArgumentParser(description='Visualize document preprocessing.')
+    parser.add_argument('--device', default='cpu', help='Paddle device, e.g. cpu or gpu:0')
+    parser.add_argument('--data', type=Path, default=DATA, help='Image directory')
+    parser.add_argument('--output', type=Path, default=OUTPUT, help='Output directory')
+    args = parser.parse_args()
+
+    data = args.data if args.data.is_absolute() else ROOT / args.data
+    output = args.output if args.output.is_absolute() else ROOT / args.output
+    if not data.is_dir():
+        raise FileNotFoundError(data)
+    images = sorted(p for p in data.rglob('*') if p.is_file() and p.suffix.lower() in EXTENSIONS)
     if not images:
-        raise RuntimeError(f'No images found in {DATA}')
+        raise RuntimeError(f'No images found in {data}')
 
     pipeline = DocPreprocessor(
         use_doc_orientation_classify=True,
         use_doc_unwarping=True,
-        device="cpu",
+        device=args.device,
     )
 
     for sample_id, path in enumerate(images, start=1):
-        folder = OUTPUT / str(sample_id)
+        folder = output / str(sample_id)
         folder.mkdir(parents=True, exist_ok=True)
-        print(f'[{sample_id}/{len(images)}] {path.relative_to(DATA)}', flush=True)
+        print(f'[{sample_id}/{len(images)}] {path.relative_to(data)}', flush=True)
         original = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         if original is None:
             print(f'  Cannot read: {path}', flush=True)

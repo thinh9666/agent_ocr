@@ -109,7 +109,15 @@ def predict_with_processed_image(engine, image_path: Path, original_size: tuple[
     raw = results[0]
     # This is the exact document-preprocessed canvas used for rec_polys.
     # PaddleX exposes output_img in BGR (as in the existing test_ocr.py).
-    processed = raw["doc_preprocessor_res"]["output_img"] #np.array
+    preprocessor = raw.get("doc_preprocessor_res") or {}
+    processed = preprocessor.get("output_img")
+    if processed is None:
+        if raw["model_settings"]["use_doc_preprocessor"]:
+            raise ValueError("Missing document preprocessor output")
+        import cv2
+        processed = cv2.imread(str(image_path))
+        if processed is None:
+            raise ValueError(f"Cannot read image: {image_path}")
     #preprocessed image
     if processed.ndim != 3 or processed.shape[2] != 3:
         raise ValueError(f"Expected a BGR image, got shape {processed.shape}")
@@ -138,8 +146,8 @@ def predict_with_processed_image(engine, image_path: Path, original_size: tuple[
     return result, processed_image
 
 
-def output_paths(index: int) -> dict[str, Path]:
-    directory = OUTPUT_ROOT / str(index)
+def output_paths(index: int, output_root: Path = OUTPUT_ROOT) -> dict[str, Path]:
+    directory = output_root / str(index)
     return {
         "ori_image": directory / f"{index}_ori.jpg",
         "ocr_image": directory / f"{index}_ocr.jpg",
@@ -150,13 +158,14 @@ def output_paths(index: int) -> dict[str, Path]:
     }
 
 
-def is_complete(paths: dict[str, Path], split: str, sample: WildReceiptSample, index: int) -> bool:
+def is_complete(paths: dict[str, Path], split: str, sample: WildReceiptSample, index: int, preprocessing: dict) -> bool:
     if not all(path.is_file() and path.stat().st_size > 0 for path in paths.values()):
         return False
     try:
         cached = json.loads(paths["full"].read_text(encoding="utf-8"))
         return (
             cached["output_version"] == OUTPUT_VERSION
+            and cached.get("preprocessing", dict.fromkeys(preprocessing, True)) == preprocessing
             and cached["sample_id"] == index
             and cached["split"] == split
             and cached["file_name"] == sample.file_name
@@ -166,7 +175,7 @@ def is_complete(paths: dict[str, Path], split: str, sample: WildReceiptSample, i
         return False
 
 
-def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths: dict[str, Path]):
+def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths: dict[str, Path], preprocessing: dict):
     paths["full"].parent.mkdir(parents=True, exist_ok=True)
     # The full JSON is the completion marker. An interrupted run is retried.
     paths["full"].unlink(missing_ok=True) #delete file in path despite FileNotFoundError
@@ -221,6 +230,7 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
     payload = result.to_dict()
     payload.update(
         output_version=OUTPUT_VERSION,
+        preprocessing=preprocessing,
         sample_id=index,
         split=split,
         file_name=sample.file_name,
@@ -243,7 +253,22 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--limit", type=int, default=None, help="Limit the combined train + test list")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--doc-orientation", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--unwarp", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--textline-orientation", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_ROOT)
     args = parser.parse_args()
+    output_root = REPO_ROOT / args.output_dir
+    artifacts_root = REPO_ROOT / "artifacts"
+    if (not output_root.is_relative_to(artifacts_root)
+            or ".." in output_root.parts
+            or not output_root.resolve().is_relative_to(artifacts_root.resolve())):
+        parser.error("--output-dir must be inside artifacts/")
+    preprocessing = {
+        "use_doc_orientation_classify": args.doc_orientation,
+        "use_doc_unwarping": args.unwarp,
+        "use_textline_orientation": args.textline_orientation,
+    }
     if args.limit is not None and args.limit <= 0:
         parser.error("--limit must be positive")
 
@@ -253,13 +278,13 @@ def main() -> None:
         for split in ("train", "test")
         for sample in WildReceiptDataset(split=split, validate_images=False)
     ][:args.limit] #[("train"/"test", WildReceiptSample),.....] 
-    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+    output_root.mkdir(parents=True, exist_ok=True)
     succeeded = skipped = 0
     errors = []
     engine = None
 
     for index, (split, sample) in enumerate(samples, start=1):
-        paths = output_paths(index)
+        paths = output_paths(index, output_root)
         '''
         {
             "ori_image": directory / f"{index}_ori.jpg",
@@ -273,14 +298,14 @@ def main() -> None:
         print(f"[{index}/{len(samples)}] [{split}] {sample.file_name}", flush=True)
         #1 train image_001.jpg
         try:
-            if not args.overwrite and is_complete(paths, split, sample, index):
+            if not args.overwrite and is_complete(paths, split, sample, index, preprocessing):
                 skipped += 1
                 print("  Skipped: all outputs already exist")
                 continue
             if engine is None:
                 from src.ocr.paddle_ocr import PaddleOCREngine
-                engine = PaddleOCREngine(device=args.device)
-            result = run_sample(engine, sample, split, index, paths)
+                engine = PaddleOCREngine(device=args.device, **preprocessing)
+            result = run_sample(engine, sample, split, index, paths, preprocessing)
             succeeded += 1
             print(f"  Regions: {result.num_regions} | Inference: {result.elapsed_time:.3f}s")
         except Exception as exc:
@@ -299,6 +324,7 @@ def main() -> None:
     summary = {
         "splits": ["train", "test"],
         "device": args.device,
+        "preprocessing": preprocessing,
         "requested": len(samples),
         "succeeded": succeeded,
         "skipped": skipped,
@@ -306,9 +332,9 @@ def main() -> None:
         "not_attempted": len(samples) - succeeded - skipped - len(errors),
         "errors": errors,
     }
-    save_json(OUTPUT_ROOT / "summary.json", summary)
+    save_json(output_root / "summary.json", summary)
     print(f"Completed: {succeeded} new, {skipped} skipped, {len(errors)} failed")
-    print(f"Artifacts: {OUTPUT_ROOT}")
+    print(f"Artifacts: {output_root}")
     if errors:
         raise SystemExit(1)
 
