@@ -96,9 +96,6 @@ def _validate_threshold(threshold: float) -> None:
         raise ValueError("threshold must be finite and non-negative.")
 
 
-
-
-
 def find_right_neighbor(
     anchor: BoxGeometry,
     candidates: Iterable[BoxGeometry],
@@ -151,10 +148,13 @@ def build_connections(
         #1, BoxGeometry
         # Earlier boxes cannot lie strictly to the right of this anchor.
         connection = find_right_neighbor(anchor, ordered[index + 1:], threshold)
+        #Connection
+
         if connection is not None:
             connections.append(connection)
 
     return connections
+    #list[Connection]
 
 
 def build_groups(
@@ -233,7 +233,7 @@ def match_rows(
     #list[BoxGeometry]
 
     connections = build_connections(boxes, threshold)
-
+    #list[Connection]
     return {
         "sample_id": result["sample_id"],
         "threshold": threshold,
