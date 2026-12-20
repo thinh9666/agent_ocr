@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import hypot
 from typing import Any
 
 import cv2
@@ -64,9 +65,14 @@ def visualize_connections(
             if end[0] <= start[0]:
                 continue
 
+            # Keep arrowheads small even for long connections.
+            length = hypot(end[0] - start[0], end[1] - start[1])
+
             cv2.arrowedLine(
                 canvas, start, end, (0, 200, 0),
-                thickness=2, line_type=cv2.LINE_AA, tipLength=0.15,
+                thickness=1,
+                line_type=cv2.LINE_AA,
+                tipLength=0.08,
             )
 
     return canvas
