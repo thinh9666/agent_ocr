@@ -125,6 +125,7 @@ def generate_row_candidates(
     # No Union-Find: these are hypotheses, not confirmed connections.
     return {
         "sample_id": result["sample_id"],
+        "processed_image_path": result.get("processed_image_path"),
         "threshold": threshold,
         "top_k": top_k,
         "max_overlap_ratio": max_overlap_ratio,
