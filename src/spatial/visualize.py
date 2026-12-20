@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from math import hypot
 from typing import Any
 
 import cv2
@@ -30,6 +29,32 @@ def visualize_connections(
     Connections must follow the output schema of match_rows().
     The input image is not modified.
     """
+    canvas, polygons = _draw_regions(image, result)
+
+    for group in connections['groups']:
+        for connection in group['connections']:
+            source_id = connection['source_id']
+            target_id = connection['target_id']
+            source = polygons[source_id]
+            target = polygons[target_id]
+            start, end = get_connection_points(source, target)
+
+            # Skip overlapping/reversed edge midpoints rather than drawing
+            # backwards through the connected text regions.
+            if end[0] <= start[0]:
+                continue
+
+            cv2.arrowedLine(
+                canvas, start, end, (0, 200, 0),
+                thickness=1,
+                line_type=cv2.LINE_AA,
+                tipLength=0.08,
+            )
+
+    return canvas
+
+
+def _draw_regions(image: np.ndarray, result: dict[str, Any]):
     canvas = image.copy()
     polygons: dict[int, np.ndarray] = {}
 
@@ -52,27 +77,64 @@ def visualize_connections(
             cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 100, 0), 1, cv2.LINE_AA,
         )
 
-    for group in connections['groups']:
-        for connection in group['connections']:
-            source_id = connection['source_id']
-            target_id = connection['target_id']
-            source = polygons[source_id]
-            target = polygons[target_id]
-            start, end = get_connection_points(source, target)
+    return canvas, polygons
 
-            # Skip overlapping/reversed edge midpoints rather than drawing
-            # backwards through the connected text regions.
-            if end[0] <= start[0]:
-                continue
 
-            # Keep arrowheads small even for long connections.
-            length = hypot(end[0] - start[0], end[1] - start[1])
+# OpenCV uses BGR colors.
+RANK_STYLES = {
+    1: ((0, 200, 0), 2, 0.08),     # green
+    2: ((0, 150, 255), 1, 0.04),   # orange
+    3: ((200, 70, 150), 1, 0.04),  # purple
+}
 
-            cv2.arrowedLine(
-                canvas, start, end, (0, 200, 0),
-                thickness=1,
-                line_type=cv2.LINE_AA,
-                tipLength=0.08,
-            )
 
+def _draw_ranked_arrow(canvas, source, target, rank):
+    color, thickness, tip_length = RANK_STYLES[rank]
+    start, end = get_connection_points(source, target)
+    if end[0] > start[0]:
+        cv2.arrowedLine(
+            canvas, start, end, color, thickness=thickness,
+            line_type=cv2.LINE_AA, tipLength=tip_length,
+        )
+        return
+
+    # Nearly touching/overlapping polygons: route via top edges so the arrow
+    # remains visible without drawing backward through either connected box.
+    start = tuple(map(round, (source[0] + source[1]) / 2))
+    end = tuple(map(round, (target[0] + target[1]) / 2))
+    route_y = int(min(source[:, 1].min(), target[:, 1].min())) - 6
+    if route_y < 0:
+        start = tuple(map(round, (source[2] + source[3]) / 2))
+        end = tuple(map(round, (target[2] + target[3]) / 2))
+        route_y = min(
+            canvas.shape[0] - 1,
+            int(max(source[:, 1].max(), target[:, 1].max())) + 6,
+        )
+    points = np.asarray([start, (start[0], route_y), (end[0], route_y)], dtype=np.int32)
+    cv2.polylines(canvas, [points], False, color, thickness, cv2.LINE_AA)
+    cv2.arrowedLine(
+        canvas, (end[0], route_y), end, color, thickness=thickness,
+        line_type=cv2.LINE_AA, tipLength=0.35,
+    )
+
+
+def visualize_candidates(
+    image: np.ndarray,
+    result: dict[str, Any],
+    candidates: dict[str, Any],
+    max_rank: int = 3,
+) -> np.ndarray:
+    """Draw ranked hypotheses directly from candidate JSON, not baseline groups."""
+    if max_rank not in (1, 2, 3):
+        raise ValueError("max_rank must be 1, 2 or 3.")
+    canvas, polygons = _draw_regions(image, result)
+    # Draw alternatives first, so Top 1 stays visible even when lines cross.
+    for rank in range(max_rank, 0, -1):
+        for anchor in candidates["anchors"]:
+            for candidate in anchor["candidates"]:
+                if candidate["rank"] == rank:
+                    _draw_ranked_arrow(
+                        canvas, polygons[anchor["source_id"]],
+                        polygons[candidate["target_id"]], rank,
+                    )
     return canvas

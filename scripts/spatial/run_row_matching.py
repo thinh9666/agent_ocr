@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from src.spatial.row_matching import DEFAULT_THRESHOLD, match_rows
-from src.spatial.visualize import visualize_connections
+from src.spatial.visualize import visualize_candidates
 from src.spatial.row_candidates import (
     DEFAULT_TOP_K, DEFAULT_CANDIDATE_THRESHOLD, DEFAULT_MAX_OVERLAP_RATIO,
     generate_row_candidates,
@@ -23,47 +23,22 @@ KIE_UNWARP_ROOT = REPO_ROOT / "artifacts" / "kie_unwarp"
 OUTPUT_ROOT = REPO_ROOT / "artifacts" / "spatial"
 
 
-def process_sample(directory: Path, threshold: float):
-    sample_id = int(directory.name)
-    result_path = directory / "result.json"
-    image_path = directory / "preprocessed.png"
-
-    result = json.loads(result_path.read_text(encoding="utf-8"))
-    if result["sample_id"] != sample_id:
+def load_result(directory: Path) -> dict:
+    result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+    if result["sample_id"] != int(directory.name):
         raise ValueError("KIE sample ID does not match its directory.")
+    return result
 
-    # Use each variant's own image, in the OCR polygon coordinate system.
+
+def load_image(directory: Path, result: dict):
+    image_path = directory / "preprocessed.png"
     image = cv2.imread(str(image_path))
     if image is None:
         raise ValueError(f"Cannot read image: {image_path}")
-
     height, width = image.shape[:2]
     if (width, height) != (result["image_width"], result["image_height"]):
         raise ValueError(f"Image dimensions do not match KIE metadata: {image_path}")
-
-    connections = match_rows(result, threshold)
-    visualized = visualize_connections(image, result, connections)
-    return result, connections, visualized
-
-
-def save_result(output: Path, connections: dict, visualized, suffix: str = "") -> None:
-    image_output = output / f"visualization{suffix}.png"
-    json_output = output / f"connections{suffix}.json"
-
-    if not cv2.imwrite(str(image_output), visualized):
-        raise OSError(f"Cannot save image: {image_output}")
-
-    json_output.write_text(
-        json.dumps(connections, ensure_ascii=False, indent=2, allow_nan=False),
-        encoding="utf-8",
-    )
-
-    num_connections = sum(len(group["connections"]) for group in connections["groups"])
-    print(
-        f"[{connections['sample_id']}{suffix}] {len(connections['groups'])} groups, "
-        f"{num_connections} connections | Saved {output}",
-        flush=True,
-    )
+    return image
 
 
 def save_sample_pair(
@@ -79,32 +54,43 @@ def save_sample_pair(
     directory = kie_root / str(sample_id)
     unwarp_directory = kie_unwarp_root / str(sample_id)
     output = output_root / str(sample_id)
-
     if output.resolve() in (directory.resolve(), unwarp_directory.resolve()):
         raise ValueError("Output directory must differ from both KIE input directories.")
 
-    result, connections, visualized = process_sample(directory, threshold)
-    unwarp_result, connections_unwarp, visualized_unwarp = process_sample(
-        unwarp_directory, threshold
-    )
-
-    # Never compare different receipts just because their sample IDs match.
+    result = load_result(directory)
+    unwarp_result = load_result(unwarp_directory)
     if (result["file_name"], result["split"]) != (
         unwarp_result["file_name"], unwarp_result["split"]
     ):
         raise ValueError("KIE and KIE-unwarp sample IDs refer to different receipts.")
 
+    connections = match_rows(result, threshold)
+    connections_unwarp = match_rows(unwarp_result, threshold)
     candidates = generate_row_candidates(result, candidate_threshold, top_k, max_overlap_ratio)
     candidates_unwarp = generate_row_candidates(unwarp_result, candidate_threshold, top_k, max_overlap_ratio)
 
+    # Only visualize the unwarped receipt, using its own candidate rankings.
+    image = load_image(unwarp_directory, unwarp_result)
+    top1 = visualize_candidates(image, unwarp_result, candidates_unwarp, max_rank=1)
+    full = visualize_candidates(image, unwarp_result, candidates_unwarp, max_rank=3)
+
     output.mkdir(parents=True, exist_ok=True)
-    save_result(output, connections, visualized)
-    save_result(output, connections_unwarp, visualized_unwarp, suffix="_unwarp")
-    for name, payload in (("candidates.json", candidates), ("candidates_unwarp.json", candidates_unwarp)):
+    for name, payload in (
+        ("connections.json", connections),
+        ("connections_unwarp.json", connections_unwarp),
+        ("candidates.json", candidates),
+        ("candidates_unwarp.json", candidates_unwarp),
+    ):
         (output / name).write_text(
             json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
             encoding="utf-8",
         )
+    for name, canvas in (("visualize.png", top1), ("visualize_full.png", full)):
+        path = output / name
+        if not cv2.imwrite(str(path), canvas):
+            raise OSError(f"Cannot save image: {path}")
+
+    print(f"[{sample_id}] Saved candidate visualizations (unwarp) and JSONs to {output}", flush=True)
 
 
 def sample_ids(root: Path) -> set[int]:
