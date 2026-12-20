@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import hypot
 from typing import Any
 
 import cv2
@@ -81,21 +82,31 @@ def _draw_regions(image: np.ndarray, result: dict[str, Any]):
 
 
 # OpenCV uses BGR colors.
-RANK_STYLES = {
-    1: ((0, 0, 255), 2, 0.08),     # red
-    2: ((200, 70, 150), 1, 0.04),  # purple
-    3: ((0, 150, 255), 1, 0.04),   # orange
+RANK_COLORS = {
+    1: (0, 0, 255),     # red
+    2: (200, 70, 150),  # purple
+    3: (0, 150, 255),   # orange
 }
+ARROW_THICKNESS = 1
+ARROW_HEAD_PIXELS = 3.0
+
+
+def _draw_small_arrow(canvas, start, end, color):
+    length = hypot(end[0] - start[0], end[1] - start[1])
+    if length == 0:
+        return
+    cv2.arrowedLine(
+        canvas, start, end, color, thickness=ARROW_THICKNESS,
+        line_type=cv2.LINE_AA,
+        tipLength=min(0.5, ARROW_HEAD_PIXELS / length),
+    )
 
 
 def _draw_ranked_arrow(canvas, source, target, rank):
-    color, thickness, tip_length = RANK_STYLES[rank]
+    color = RANK_COLORS[rank]
     start, end = get_connection_points(source, target)
     if end[0] > start[0]:
-        cv2.arrowedLine(
-            canvas, start, end, color, thickness=thickness,
-            line_type=cv2.LINE_AA, tipLength=tip_length,
-        )
+        _draw_small_arrow(canvas, start, end, color)
         return
 
     # Nearly touching/overlapping polygons: route via top edges so the arrow
@@ -111,11 +122,8 @@ def _draw_ranked_arrow(canvas, source, target, rank):
             int(max(source[:, 1].max(), target[:, 1].max())) + 6,
         )
     points = np.asarray([start, (start[0], route_y), (end[0], route_y)], dtype=np.int32)
-    cv2.polylines(canvas, [points], False, color, thickness, cv2.LINE_AA)
-    cv2.arrowedLine(
-        canvas, (end[0], route_y), end, color, thickness=thickness,
-        line_type=cv2.LINE_AA, tipLength=0.35,
-    )
+    cv2.polylines(canvas, [points], False, color, ARROW_THICKNESS, cv2.LINE_AA)
+    _draw_small_arrow(canvas, (end[0], route_y), end, color)
 
 
 def visualize_candidates(
