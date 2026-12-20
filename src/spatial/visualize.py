@@ -82,9 +82,9 @@ def _draw_regions(image: np.ndarray, result: dict[str, Any]):
 
 # OpenCV uses BGR colors.
 RANK_STYLES = {
-    1: ((0, 200, 0), 2, 0.08),     # green
-    2: ((0, 150, 255), 1, 0.04),   # orange
-    3: ((200, 70, 150), 1, 0.04),  # purple
+    1: ((0, 0, 255), 2, 0.08),     # red
+    2: ((200, 70, 150), 1, 0.04),  # purple
+    3: ((0, 150, 255), 1, 0.04),   # orange
 }
 
 
