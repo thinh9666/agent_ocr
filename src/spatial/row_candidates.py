@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Iterable
 
@@ -99,6 +99,7 @@ def generate_row_candidates(
     if len({box.region_id for box in boxes}) != len(boxes):
         raise ValueError("Duplicate region IDs.")
     polygons = {r["region_id"]: r["polygon"] for r in result["regions"]}
+    texts = {r["region_id"]: r["text"] for r in result["regions"]}
 
     ordered = sorted(boxes, key=lambda box: (box.center[0], box.region_id))
     anchors = []
@@ -108,9 +109,16 @@ def generate_row_candidates(
         )
         candidates = []
         for rank, match in enumerate(matches, start=1):
-            candidates.append({"rank": rank, **asdict(match)})
+            candidates.append({
+                "rank": rank,
+                "target_id": match.target_id,
+                "target_text": texts[match.target_id],
+                "perpendicular_distance": match.perpendicular_distance,
+                "normalized_distance": match.normalized_distance,
+            })
         anchors.append({
             "source_id": anchor.region_id,
+            "source_text": texts[anchor.region_id],
             "candidates": candidates,
         })
 
