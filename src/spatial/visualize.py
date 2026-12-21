@@ -24,7 +24,7 @@ def visualize_connections(
     result: dict[str, Any],
     connections: dict[str, Any],
 ) -> np.ndarray:
-    """Draw polygons, region IDs and directed connections on a BGR image.
+    """Draw polygons, KIE label IDs and directed connections on a BGR image.
 
     The image must use the same coordinate system as result['regions'].
     Connections must follow the output schema of match_rows().
@@ -68,13 +68,18 @@ def _draw_regions(image: np.ndarray, result: dict[str, Any]):
             raise ValueError(f'Duplicate region ID: {region_id}')
         polygons[region_id] = polygon
 
+    labels = {
+        node['region_id']: node['label_id']
+        for node in result.get('closedset', {}).get('nodes', [])
+    }
+
     # Draw the original quadrilaterals, without converting to rectangles.
     for region_id, polygon in polygons.items():
         corners = np.rint(polygon).astype(np.int32)
         cv2.polylines(canvas, [corners], True, (255, 100, 0), 1, cv2.LINE_AA)
         x, y = corners[0]
         cv2.putText(
-            canvas, str(region_id), (max(0, int(x)), max(10, int(y) - 4)),
+            canvas, str(labels.get(region_id, '?')), (max(0, int(x)), max(10, int(y) - 4)),
             cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 100, 0), 1, cv2.LINE_AA,
         )
 
