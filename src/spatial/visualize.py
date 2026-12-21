@@ -52,6 +52,7 @@ def visualize_connections(
                 tipLength=0.08,
             )
 
+    _draw_labels(canvas, result, polygons)
     return canvas
 
 
@@ -68,22 +69,53 @@ def _draw_regions(image: np.ndarray, result: dict[str, Any]):
             raise ValueError(f'Duplicate region ID: {region_id}')
         polygons[region_id] = polygon
 
+    # Draw the original quadrilaterals, without converting to rectangles.
+    for polygon in polygons.values():
+        corners = np.rint(polygon).astype(np.int32)
+        cv2.polylines(canvas, [corners], True, (255, 100, 0), 1, cv2.LINE_AA)
+
+    return canvas, polygons
+
+
+def _draw_labels(canvas, result, polygons):
+    """Draw labels outside boxes, centered vertically on the left edge."""
     labels = {
         node['region_id']: node['label_id']
         for node in result.get('closedset', {}).get('nodes', [])
     }
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.35
+    thickness = 1
+    gap = 5
+    pad = 1
+    height, width = canvas.shape[:2]
 
-    # Draw the original quadrilaterals, without converting to rectangles.
     for region_id, polygon in polygons.items():
-        corners = np.rint(polygon).astype(np.int32)
-        cv2.polylines(canvas, [corners], True, (255, 100, 0), 1, cv2.LINE_AA)
-        x, y = corners[0]
-        cv2.putText(
-            canvas, str(labels.get(region_id, '?')), (max(0, int(x)), max(10, int(y) - 4)),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 100, 0), 1, cv2.LINE_AA,
+        label = str(labels.get(region_id, '?'))
+        (text_width, text_height), baseline = cv2.getTextSize(
+            label, font, scale, thickness
         )
+        tag_width = text_width + 2 * pad
+        tag_height = text_height + baseline + 2 * pad
+        left = int(np.floor(polygon[:, 0].min()))
+        right = int(np.ceil(polygon[:, 0].max()))
+        center_y = (polygon[0, 1] + polygon[3, 1]) / 2
 
-    return canvas, polygons
+        x = left - gap - tag_width
+        if x < 0:
+            # A box near the image edge may not have room on its left.
+            x = right + gap
+        x = max(0, min(x, width - tag_width))
+        y = max(0, min(round(center_y - tag_height / 2), height - tag_height))
+
+        cv2.rectangle(
+            canvas, (x, y), (x + tag_width - 1, y + tag_height - 1),
+            (255, 255, 255), cv2.FILLED,
+        )
+        cv2.putText(
+            canvas, label, (x + pad, y + pad + text_height),
+            font, scale, (255, 100, 0), thickness, cv2.LINE_AA,
+        )
 
 
 # OpenCV uses BGR colors.
@@ -150,4 +182,5 @@ def visualize_candidates(
                         canvas, polygons[anchor["source_id"]],
                         polygons[candidate["target_id"]], rank,
                     )
+    _draw_labels(canvas, result, polygons)
     return canvas
