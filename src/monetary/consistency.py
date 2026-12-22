@@ -39,8 +39,7 @@ def analyze_consistency(result: dict) -> dict:
     has_subtotal = bool(fields[SUBTOTAL])
     errors = []
     amounts = {}
-    # Tax and tip are not part of the no-subtotal rule.
-    required = {PRICE, TOTAL, SUBTOTAL, TAX, TIP} if has_subtotal else {PRICE, TOTAL}
+    # Missing tax/tip are zero; present but invalid amounts cause failure.
 
     for label, entries in fields.items():
         values = []
@@ -49,8 +48,7 @@ def analyze_consistency(result: dict) -> dict:
                 value = parse_amount(entry["text"])
             except ValueError:
                 entry["amount"] = None
-                if label in required:
-                    errors.append(f"invalid_amount:{label}:{entry['region_id']}")
+                errors.append(f"invalid_amount:{label}:{entry['region_id']}")
             else:
                 entry["amount"] = str(value)
                 values.append(value)
@@ -67,11 +65,15 @@ def analyze_consistency(result: dict) -> dict:
     subtotal = amounts[SUBTOTAL] if len(fields[SUBTOTAL]) == 1 else None
     total = amounts[TOTAL] if len(fields[TOTAL]) == 1 else None
     tax, tip = amounts[TAX], amounts[TIP]
-    expected_item_sum = subtotal if has_subtotal else total
+    expected_item_sum = (
+        subtotal if has_subtotal
+        else total - tax - tip
+        if all(v is not None for v in (total, tax, tip)) else None
+    )
+    base_amount = subtotal if has_subtotal else item_sum
     expected_total = (
-        subtotal + tax + tip
-        if has_subtotal and all(v is not None for v in (subtotal, tax, tip))
-        else item_sum if not has_subtotal else None
+        base_amount + tax + tip
+        if all(v is not None for v in (base_amount, tax, tip)) else None
     )
 
     items_match = (
@@ -84,8 +86,8 @@ def analyze_consistency(result: dict) -> dict:
     )
     if not items_match:
         errors.append("item_sum_mismatch")
-    if has_subtotal and not total_matches:
-        errors.append("subtotal_tax_tip_total_mismatch")
+    if not total_matches:
+        errors.append("subtotal_tax_tip_total_mismatch" if has_subtotal else "item_tax_tip_total_mismatch")
 
     def serialize(value):
         return str(value) if value is not None else None
