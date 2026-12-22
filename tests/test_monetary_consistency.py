@@ -1,3 +1,4 @@
+from decimal import Decimal
 import json
 from pathlib import Path
 import subprocess
@@ -5,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from src.monetary.consistency import analyze_consistency
+from src.monetary.consistency import analyze_consistency, parse_amount
 
 
 def receipt(*pairs):
@@ -57,12 +58,36 @@ class MonetaryConsistencyTests(unittest.TestCase):
             [(15, "1")],
             [(15, "1O"), (23, "10")],
             [(15, "10"), (17, "???"), (23, "10")],
-            [(15, "10"), (23, "10"), (23, "10")],
+            [(15, "10"), (23, "10"), (23, "11")],
             [(15, "10"), (17, "10"), (19, "???"), (23, "10")],
             [(15, "10"), (19, "???"), (23, "10")],
             [(15, "10"), (21, "???"), (23, "10")],
         ]:
             self.assertEqual(analyze_consistency(receipt(*rows))["status"], "failure")
+
+    def test_amount_ignores_currency_and_tax_suffix(self):
+        for text, expected in [
+            ("$12.97 J", "12.97"), ("€ 12.97", "12.97"),
+            ("RM1,000.00", "1000.00"), ("12.97USD", "12.97"),
+            ("5.00J", "5.00"), ("-$4.00", "-4.00"),
+            ("$-4.00 J", "-4.00"), ("12.97 ₫", "12.97"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(parse_amount(text), Decimal(expected))
+        for text in ["1O", "???", "$12.97 5.00", "12.3.4", "5%", "12,34", "-$-4.00"]:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    parse_amount(text)
+
+    def test_duplicate_totals_same_amount(self):
+        result = analyze_consistency(receipt(
+            (15, "$12.97 J"), (15, "$5.00 J"), (17, "$17.97"),
+            (19, "$1.00"), (23, "$18.97"), (23, "18.970 USD"),
+        ))
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["total"], "18.97")
+        self.assertEqual(result["warnings"], ["duplicate_totals_same_amount"])
+        self.assertEqual(len(result["fields"]["23"]), 2)
 
     def test_cli_four_groups_and_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
