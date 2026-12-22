@@ -33,10 +33,23 @@ class MonetaryConsistencyTests(unittest.TestCase):
             result = analyze_consistency(receipt((15, "10"), (17, subtotal), (23, total)))
             self.assertEqual(result["status"], "failure")
 
-    def test_no_subtotal_does_not_add_tax_or_tip(self):
-        rows = [(15, "10"), (19, "2"), (21, "1")]
-        self.assertEqual(analyze_consistency(receipt(*rows, (23, "10")))["status"], "success")
-        self.assertEqual(analyze_consistency(receipt(*rows, (23, "13")))["status"], "failure")
+    def test_no_subtotal_adds_tax_and_tip(self):
+        for charges, total in [
+            ([], "10"),
+            ([(19, "2")], "12"),
+            ([(21, "1")], "11"),
+            ([(19, "2"), (21, "1")], "13"),
+        ]:
+            result = analyze_consistency(receipt((15, "10"), *charges, (23, total)))
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(result["expected_item_sum"], "10")
+            self.assertEqual(result["expected_total"], total)
+            self.assertEqual(result["item_difference"], "0")
+            self.assertEqual(result["total_difference"], "0")
+        result = analyze_consistency(receipt((15, "10"), (19, "2"), (21, "1"), (23, "10")))
+        self.assertEqual(result["status"], "failure")
+        self.assertEqual(result["item_difference"], "-3")
+        self.assertEqual(result["total_difference"], "-3")
 
     def test_missing_and_invalid_fields(self):
         for rows in [
@@ -46,6 +59,8 @@ class MonetaryConsistencyTests(unittest.TestCase):
             [(15, "10"), (17, "???"), (23, "10")],
             [(15, "10"), (23, "10"), (23, "10")],
             [(15, "10"), (17, "10"), (19, "???"), (23, "10")],
+            [(15, "10"), (19, "???"), (23, "10")],
+            [(15, "10"), (21, "???"), (23, "10")],
         ]:
             self.assertEqual(analyze_consistency(receipt(*rows))["status"], "failure")
 
@@ -55,7 +70,7 @@ class MonetaryConsistencyTests(unittest.TestCase):
             inputs, spatial, output = (root / name for name in ("kie", "spatial", "output"))
             samples = [
                 ([(15, "1"), (17, "1"), (23, "1")], "success", "subtotal"),
-                ([(15, "1"), (23, "1")], "success", "no_subtotal"),
+                ([(15, "1"), (19, "0.5"), (21, "0.5"), (23, "2")], "success", "no_subtotal"),
                 ([(15, "1"), (17, "2"), (23, "2")], "failure", "subtotal"),
                 ([(15, "1"), (23, "2")], "failure", "no_subtotal"),
             ]
