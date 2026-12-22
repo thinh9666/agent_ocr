@@ -6,14 +6,17 @@ import unicodedata
 
 PRICE, SUBTOTAL, TAX, TIP, TOTAL = 15, 17, 19, 21, 23
 LABELS = {PRICE, SUBTOTAL, TAX, TIP, TOTAL}
-# A single numeric amount, with optional currency and separated tax markers.
-# Keep the decimal/grouping separators and sign; do not concatenate digits
-# from multiple numbers in one OCR region.
+# Recognize one amount only. Commas with exactly two trailing digits
+# are decimal separators; comma groups of three are thousands separators.
+# With both separators, validate the grouping before removing it.
 _AMOUNT = re.compile(
     r"(?P<sign_before>[+-]?)\s*(?:[A-Za-z]+\s*)?"
     r"(?P<sign_after>[+-]?)\s*"
-    r"(?P<number>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
-    r"(?P<suffix>\s*[A-Za-z]+)?",
+    r"(?P<number>"
+    r"(?P<comma_decimal>(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]*),[0-9]{2})"
+    r"|(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+    r"|\.[0-9]+)"
+    r"(?P<suffix>(?:\s*-?\s*[A-Za-z]+)(?:\s+[A-Za-z]+)*)?",
     re.IGNORECASE,
 )
 
@@ -26,13 +29,20 @@ def parse_amount(text: str) -> Decimal:
         raise ValueError(f"Unrecognized monetary amount: {text!r}")
     sign_before, sign_after = match["sign_before"], match["sign_after"]
     suffix = match["suffix"]
+    number = match["number"]
+    comma_decimal = match["comma_decimal"] is not None
     # Don't silently read an OCR error like "1O" as the integer 1.
     if (sign_before and sign_after) or (
-        suffix and not suffix[0].isspace() and "." not in match["number"]
+        suffix and not suffix[0].isspace()
+        and "." not in number and not comma_decimal
         and len(suffix) == 1
     ):
         raise ValueError(f"Unrecognized monetary amount: {text!r}")
-    return Decimal((sign_before or sign_after) + match["number"].replace(",", ""))
+    if comma_decimal:
+        number = number.replace(".", "").replace(",", ".")
+    else:
+        number = number.replace(",", "")
+    return Decimal((sign_before or sign_after) + number)
 
 
 def analyze_consistency(result: dict) -> dict:
@@ -85,11 +95,19 @@ def analyze_consistency(result: dict) -> dict:
             errors.append("multiple_totals")
     elif len(fields[TOTAL]) > 1:
         errors.append("multiple_totals")
-    if has_subtotal and len(fields[SUBTOTAL]) != 1:
+    subtotal = None
+    if has_subtotal and amounts[SUBTOTAL] is not None:
+        subtotal_values = {Decimal(entry["amount"]) for entry in fields[SUBTOTAL]}
+        if len(subtotal_values) == 1:
+            subtotal = Decimal(fields[SUBTOTAL][0]["amount"])
+            if len(fields[SUBTOTAL]) > 1:
+                warnings.append("duplicate_subtotals_same_amount")
+        else:
+            errors.append("multiple_subtotals")
+    elif len(fields[SUBTOTAL]) > 1:
         errors.append("multiple_subtotals")
 
     item_sum = amounts[PRICE] if fields[PRICE] else None
-    subtotal = amounts[SUBTOTAL] if len(fields[SUBTOTAL]) == 1 else None
     tax, tip = amounts[TAX], amounts[TIP]
     expected_item_sum = (
         subtotal if has_subtotal
