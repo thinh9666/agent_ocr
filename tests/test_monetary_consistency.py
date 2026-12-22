@@ -1,0 +1,89 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from src.monetary.consistency import analyze_consistency
+
+
+def receipt(*pairs):
+    return {
+        "sample_id": 1,
+        "regions": [{"region_id": i, "text": text} for i, (_, text) in enumerate(pairs)],
+        "closedset": {"nodes": [
+            {"region_id": i, "label_id": label} for i, (label, _) in enumerate(pairs)
+        ]},
+    }
+
+
+class MonetaryConsistencyTests(unittest.TestCase):
+    def test_subtotal_only(self):
+        result = analyze_consistency(receipt((15, "0.10"), (15, "0.20"), (17, "0.30"), (23, "0.30")))
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["category"], "subtotal")
+
+    def test_subtotal_with_tax_and_tip(self):
+        result = analyze_consistency(receipt((15, "RM1,000.00"), (17, "1000"), (19, "10"), (21, "1"), (23, "1011")))
+        self.assertEqual(result["status"], "success")
+
+    def test_both_checks_required(self):
+        for subtotal, total in [("10", "11"), ("11", "11")]:
+            result = analyze_consistency(receipt((15, "10"), (17, subtotal), (23, total)))
+            self.assertEqual(result["status"], "failure")
+
+    def test_no_subtotal_does_not_add_tax_or_tip(self):
+        rows = [(15, "10"), (19, "2"), (21, "1")]
+        self.assertEqual(analyze_consistency(receipt(*rows, (23, "10")))["status"], "success")
+        self.assertEqual(analyze_consistency(receipt(*rows, (23, "13")))["status"], "failure")
+
+    def test_missing_and_invalid_fields(self):
+        for rows in [
+            [(23, "0")],
+            [(15, "1")],
+            [(15, "1O"), (23, "10")],
+            [(15, "10"), (17, "???"), (23, "10")],
+            [(15, "10"), (23, "10"), (23, "10")],
+            [(15, "10"), (17, "10"), (19, "???"), (23, "10")],
+        ]:
+            self.assertEqual(analyze_consistency(receipt(*rows))["status"], "failure")
+
+    def test_cli_four_groups_and_rerun(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs, spatial, output = (root / name for name in ("kie", "spatial", "output"))
+            samples = [
+                ([(15, "1"), (17, "1"), (23, "1")], "success", "subtotal"),
+                ([(15, "1"), (23, "1")], "success", "no_subtotal"),
+                ([(15, "1"), (17, "2"), (23, "2")], "failure", "subtotal"),
+                ([(15, "1"), (23, "2")], "failure", "no_subtotal"),
+            ]
+            for i, (rows, _, _) in enumerate(samples, 1):
+                folder = inputs / str(i)
+                folder.mkdir(parents=True)
+                obj = receipt(*rows)
+                obj["sample_id"] = i
+                (folder / "result.json").write_text(json.dumps(obj))
+                image = spatial / str(i) / "visualize_full.png"
+                image.parent.mkdir(parents=True)
+                image.write_bytes(b"mock-image")
+            command = [sys.executable, "scripts/monetary/run_consistency.py",
+                       "--kie-unwarp-root", str(inputs), "--spatial-root", str(spatial),
+                       "--output-root", str(output)]
+            subprocess.run(command, check=True, capture_output=True)
+            for i, (_, status, category) in enumerate(samples, 1):
+                folder = output / status / category / str(i)
+                self.assertEqual((folder / "visualize_full.png").read_bytes(), b"mock-image")
+                self.assertTrue((folder / "result.json").is_file())
+                self.assertTrue((folder / "consistency.json").is_file())
+            obj = receipt((15, "2"), (23, "2"))
+            obj["sample_id"] = 4
+            (inputs / "4" / "result.json").write_text(json.dumps(obj))
+            subprocess.run(command + ["--sample-id", "4"], check=True, capture_output=True)
+            self.assertFalse((output / "failure/no_subtotal/4").exists())
+            self.assertTrue((output / "success/no_subtotal/4/consistency.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
