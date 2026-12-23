@@ -22,8 +22,13 @@ _AMOUNT = re.compile(
 
 
 def parse_amount(text: str) -> Decimal:
+    '''
+    convert str to decimal to calculate
+    '''
     # Currency symbols ($, €, £, etc.) are formatting, not part of the value.
     normalized = "".join(" " if unicodedata.category(ch) == "Sc" else ch for ch in text)
+    #replace all currency character with space
+    
     match = _AMOUNT.fullmatch(normalized.strip())
     if match is None:
         raise ValueError(f"Unrecognized monetary amount: {text!r}")
@@ -56,11 +61,32 @@ def analyze_consistency(result: dict) -> dict:
 
     fields = {label: [] for label in sorted(LABELS)}
     for node in nodes:
+        '''
+        {
+            "region_id": 1,
+            "label_id": 1,
+            "label_name": "Store_name_value",
+            "confidence": 0.998101532459259
+        }
+        '''
         label = node["label_id"]
         if label in fields:
             region = regions[node["region_id"]]
             fields[label].append({"region_id": node["region_id"], "text": region["text"]})
-
+        '''
+        fields:
+        {
+            15: [
+                {"region_id": 5, "text": "10.00"},
+                {"region_id": 7, "text": "20.00"},
+                {"region_id": 9, "text": "5.00"}
+            ],
+            17: [
+                {"region_id": 12, "text": "35.00"}
+            ],
+            19,21,23
+        }
+        '''
     has_subtotal = bool(fields[SUBTOTAL])
     errors = []
     warnings = []
@@ -76,10 +102,18 @@ def analyze_consistency(result: dict) -> dict:
                 entry["amount"] = None
                 errors.append(f"invalid_amount:{label}:{entry['region_id']}")
             else:
-                entry["amount"] = str(value)
+                entry["amount"] = str(value) # add ammount to entry
                 values.append(value)
         amounts[label] = sum(values, Decimal(0)) if len(values) == len(entries) else None
-
+    '''
+    amounts = {
+        15: Decimal("30.00"),  # Item prices
+        17: Decimal("30.00"),  # Subtotal
+        19: Decimal("2.50"),   # Tax
+        21: Decimal("0"),      # Tip
+        23: Decimal("32.50")   # Total
+    }
+    '''
     if not fields[PRICE]:
         errors.append("missing_item_prices")
     total = None
