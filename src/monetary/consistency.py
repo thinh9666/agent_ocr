@@ -90,6 +90,8 @@ def analyze_consistency(result: dict) -> dict:
     has_subtotal = bool(fields[SUBTOTAL])
     errors = []
     warnings = []
+    if len(fields[TIP]) > 1:
+        warnings.append("multiple_tips")
     amounts = {}
     # Missing tax/tip are zero; present but invalid amounts cause failure.
 
