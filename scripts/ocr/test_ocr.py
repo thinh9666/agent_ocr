@@ -5,7 +5,6 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from shutil import copy2
-from time import perf_counter
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -24,29 +23,16 @@ def select_random_images(root: Path, count: int, seed: int | None = None) -> lis
 
 
 def predict_with_visualization(engine, image_path: Path, visualization_path: Path):
-    # Test-only adapter: use the raw result once, without changing the engine.
-    from src.schemas.ocr_result import OCRRegion, OCRResult
-
-    with Image.open(image_path) as image:
-        image_width, image_height = image.size
-    start = perf_counter()
-    results = list(engine.model.predict(str(image_path)))
-    elapsed_time = perf_counter() - start
-    if len(results) != 1:
-        raise ValueError('Expected one OCR result per image')
-    raw = results[0]
-    regions = [OCRRegion(region_id=i, text=text, confidence=float(score),
-                         polygon=[(float(x), float(y)) for x, y in polygon])
-               for i, (text, score, polygon) in enumerate(zip(
-                   raw['rec_texts'], raw['rec_scores'], raw['rec_polys'], strict=True))]
-    # Detection polygons refer to the document-preprocessed image.
-    # PaddleX output_img is a BGR ndarray.
-    processed = results[0]['doc_preprocessor_res']['output_img']
-    canvas = Image.fromarray(processed[:, :, ::-1].copy()).convert('RGB')
+    result = engine.predict(
+        image_path,
+        processed_image_path=visualization_path.with_name("preprocessed.png"),
+    )
+    with Image.open(result.image_path) as image:
+        canvas = image.convert("RGB")
     draw = ImageDraw.Draw(canvas)
     font = ImageFont.load_default(size=max(10, min(24, canvas.width // 55)))
     line_width = max(1, canvas.width // 450)
-    for region in regions:
+    for region in result.regions:
         points = [(round(x), round(y)) for x, y in region.polygon]
         if not points:
             continue
@@ -63,8 +49,7 @@ def predict_with_visualization(engine, image_path: Path, visualization_path: Pat
     path = visualization_path
     path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(path)
-    return OCRResult(image_path=str(image_path), image_width=image_width,
-                     image_height=image_height, regions=regions, elapsed_time=elapsed_time)
+    return result
 
 
 def main() -> None:

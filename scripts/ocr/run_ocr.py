@@ -3,7 +3,6 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from time import perf_counter
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -12,7 +11,6 @@ OUTPUT_ROOT = REPO_ROOT / "artifacts" / "ocr_run"
 sys.path.insert(0, str(REPO_ROOT))
 
 from src.datasets.wildreceipt import WildReceiptDataset, WildReceiptSample
-from src.schemas.ocr_result import OCRRegion, OCRResult
 
 OUTPUT_VERSION = 1
 GT_COLORS = ("#1d4ed8", "#7e22ce", "#0f766e", "#b45309", "#be185d", "#334155")
@@ -96,56 +94,6 @@ def confidence_color(score: float) -> str:
     return "#dc2626"
 
 
-def predict_with_processed_image(engine, image_path: Path, original_size: tuple[int, int]):
-    '''
-        return OCRResult and ndarray of preprocessed image
-    '''
-    """Use the same raw PaddleOCR output as test_ocr.py, with one model call."""
-    start = perf_counter()
-    results = list(engine.model.predict(str(image_path)))
-    elapsed_time = perf_counter() - start
-    if len(results) != 1:
-        raise ValueError(f"Expected one OCR result, got {len(results)}")
-    raw = results[0]
-    # This is the exact document-preprocessed canvas used for rec_polys.
-    # PaddleX exposes output_img in BGR (as in the existing test_ocr.py).
-    preprocessor = raw.get("doc_preprocessor_res") or {}
-    processed = preprocessor.get("output_img")
-    if processed is None:
-        if raw["model_settings"]["use_doc_preprocessor"]:
-            raise ValueError("Missing document preprocessor output")
-        import cv2
-        processed = cv2.imread(str(image_path))
-        if processed is None:
-            raise ValueError(f"Cannot read image: {image_path}")
-    #preprocessed image
-    if processed.ndim != 3 or processed.shape[2] != 3:
-        raise ValueError(f"Expected a BGR image, got shape {processed.shape}")
-    processed_image = Image.fromarray(processed[:, :, ::-1].copy()).convert("RGB")
-    #convert to RGB
-    regions = [
-        OCRRegion(
-            region_id=index,
-            text=text,
-            polygon=[(float(x), float(y)) for x, y in polygon],
-            confidence=float(score),
-        )
-        for index, (text, score, polygon) in enumerate(
-            zip(raw["rec_texts"], raw["rec_scores"], raw["rec_polys"], strict=True),
-            #iterate until shortest iterator finishes
-            start=1,
-        )
-    ]
-    result = OCRResult(
-        image_path=str(image_path),
-        image_width=original_size[0],
-        image_height=original_size[1],
-        regions=regions,
-        elapsed_time=elapsed_time,
-    )
-    return result, processed_image
-
-
 def output_paths(index: int, output_root: Path = OUTPUT_ROOT) -> dict[str, Path]:
     directory = output_root / str(index)
     return {
@@ -197,8 +145,13 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
         )
 
     # Inference uses the original image file only, never ground truth.
-    result, processed = predict_with_processed_image(engine, sample.image_path, original.size)
-    #result is OCRResult and processed is ndarray of preprocessed image
+    result = engine.predict(
+        sample.image_path,
+        processed_image_path=paths["processed_image"],
+        region_id_start=1,
+    )
+    with Image.open(result.image_path) as image:
+        processed = image.convert("RGB")
     ori_text = {}
     gt_boxes = []
     #sample: WildReceiptSample
@@ -222,13 +175,15 @@ def run_sample(engine, sample: WildReceiptSample, split: str, index: int, paths:
 
     save_image(visualize(original, gt_boxes), paths["ori_image"])
     save_image(visualize(processed, ocr_boxes), paths["ocr_image"])
-    # Clean image for visual feature extraction in SDMG-R, not the annotated JPG.
-    save_image(processed, paths["processed_image"])
     save_json(paths["ori_text"], ori_text)
     save_json(paths["ocr_text"], ocr_text)
     #resykt: OCRResult
     payload = result.to_dict()
+    # Preserve the existing evaluation JSON's original-image metadata.
     payload.update(
+        image_path=str(sample.image_path),
+        image_width=original.width,
+        image_height=original.height,
         output_version=OUTPUT_VERSION,
         preprocessing=preprocessing,
         sample_id=index,
