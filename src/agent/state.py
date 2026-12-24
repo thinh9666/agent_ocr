@@ -1,16 +1,14 @@
 from typing import TypedDict, NotRequired
 
-from src.schemas.ocr_result import OCRResult
-from src.schemas.kie_result import KIEResult
-
 
 class ReceiptState(TypedDict):
-    image_path: str
-    sample_id: NotRequired[int]
+    # Input and current receipt data
+    result: dict
 
-    ocr_result: NotRequired[OCRResult]
-    kie_result: NotRequired[KIEResult]
+    # Validation results
+    count_result: NotRequired[dict]
     consistency_result: NotRequired[dict]
 
+    # Correction tracking
     recovery_attempts: NotRequired[int]
     recovery_history: NotRequired[list[dict]]
