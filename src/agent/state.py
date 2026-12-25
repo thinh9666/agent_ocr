@@ -7,7 +7,6 @@ class ReceiptState(TypedDict):
 
     # Validation results
     count_result: NotRequired[dict]
-    consistency_result: NotRequired[dict]
 
     # Correction tracking
     recovery_attempts: NotRequired[int]

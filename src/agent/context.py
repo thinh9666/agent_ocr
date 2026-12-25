@@ -26,9 +26,6 @@ def build_correction_context(state: ReceiptState) -> dict:
     if "count_result" in state:
         validations["count"] = state["count_result"]
 
-    if "consistency_result" in state:
-        validations["monetary"] = state["consistency_result"]
-
     return {
         "sample_id": result["sample_id"],
         "image_width": result["image_width"],

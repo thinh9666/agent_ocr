@@ -81,34 +81,6 @@ Only edit independently supported labels, even if a check will still fail.
 """.strip()
 
 
-MONETARY_VALIDATION_PROMPT = """
-The validator checks sum of line amounts (15) against subtotal (17), then
-subtotal + tax (19) + tip (21) against total (23). Without a subtotal,
-both checks express one constraint, sum of line amounts + tax + tip = total.
-Missing tax or tip can default to zero.
-item_difference = expected item sum minus observed sum.
-total_difference = observed total minus expected total.
-A null difference means unavailable. Check missing, invalid or conflicting
-fields before treating a failed comparison as a real gap. Never select a
-region solely because its value equals the difference.
-
-invalid_amount identifies a label and region. Inspect OCR noise, suffixes,
-decimal separators and merged text. Preserve a price label if only parsing
-failed. Distinguish the bill from cash tendered, change, card payment and
-savings. Repeated equal totals can be valid. Identify competing totals by
-their keys and sections. If total is missing, look near its key (24) for
-an existing value, including zero. Never fill a blank with a computed value.
-
-Check posted discounts, returns, fees, rounding and tax-inclusive pricing.
-A negative amount may be a real line adjustment. If items already sum to
-the total, look for explicit tax-included wording before concluding why.
-Do not invent a sign or label a fee as a tip to balance the bill. Distinguish
-suggested tip options from charged gratuity. Tax components and their aggregate
-may both be printed. Preserve genuine tax labels even when counted twice.
-Explain any unmodeled adjustment in reason.
-""".strip()
-
-
 CORRECTION_DECISION_PROMPT = """
 Return one CorrectionDecision with concise evidence.
 - correct_labels: include all justified edits, once per existing region.
@@ -153,39 +125,10 @@ def _count_focus(count: dict) -> str:
     )
 
 
-def _monetary_focus(money: dict) -> str:
-    if money.get("status") == "success":
-        return (
-            "The arithmetic checks pass. Review any independent label evidence, "
-            "especially missing product names. Do not change money labels "
-            "without a clear semantic or layout contradiction."
-        )
-    if money.get("category") == "no_subtotal":
-        return (
-            "There is no predicted subtotal. Verify the final amount and any "
-            "tax or gratuity before blaming individual items."
-        )
-    if money.get("items_match") is True and money.get("total_matches") is False:
-        return (
-            "The items reconcile to the subtotal. Inspect the summary, charges "
-            "and payments first. A final-total issue alone does not implicate items."
-        )
-    if money.get("total_matches") is True and money.get("items_match") is False:
-        return (
-            "The subtotal reconciles to the total. Inspect the item table, "
-            "adjustments and whether printed prices already include tax."
-        )
-    return (
-        "Check the evidence for the subtotal and other shared inputs first. "
-        "A single missing or misread field can cause multiple failed checks."
-    )
-
-
 def build_correction_messages(context: dict) -> list[dict[str, str]]:
     """Build messages from the current context, using only available checks."""
     validations = context.get("validations") or {}
     count = validations.get("count")
-    money = validations.get("monetary")
     sections = [
         CORRECTION_SYSTEM_PROMPT,
         "WildReceipt labels\n" + json.dumps(LABEL_MAPPING, separators=(",", ":")),
@@ -193,8 +136,6 @@ def build_correction_messages(context: dict) -> list[dict[str, str]]:
     ]
     if count:
         sections.extend([COUNT_VALIDATION_PROMPT, _count_focus(count)])
-    if money:
-        sections.extend([MONETARY_VALIDATION_PROMPT, _monetary_focus(money)])
     sections.append(CORRECTION_DECISION_PROMPT)
     return [
         {"role": "system", "content": "\n\n".join(sections)},

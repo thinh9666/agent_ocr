@@ -1,5 +1,4 @@
 from src.agent.state import ReceiptState
-from src.monetary.consistency import analyze_consistency
 
 
 def count_validation_node(state: ReceiptState) -> dict:
@@ -29,14 +28,4 @@ def count_validation_node(state: ReceiptState) -> dict:
             "difference": count_11 - count_15,
             "mismatch": count_11 != count_15,
         }
-    }
-
-
-def monetary_validation_node(state: ReceiptState) -> dict:
-    consistency_result = analyze_consistency(
-        state["result"]
-    )
-
-    return {
-        "consistency_result": consistency_result
     }
