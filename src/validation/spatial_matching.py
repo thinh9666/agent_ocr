@@ -63,52 +63,70 @@ def _signed_distance(item: _BoxGeometry, target: _BoxGeometry) -> float:
 
 
 def validate_spatial(sample_ids: list[int]) -> list[int]:
-    """Return passing IDs in input order, preserving duplicates.
-
-    Each ID selects artifacts/kie_unwarp/<id>/result.json. Empty receipts
-    and count mismatches are excluded. One matched item has zero error.
-    Missing files and invalid input raise errors instead of silently dropping IDs.
+    """Validate spatial consistency between items, prices, and quantities.
+    Args:
+        sample_ids: Sample IDs that have passed count validation.
+    Returns:
+        Sample IDs that pass spatial validation, preserving input order.
     """
     passed_ids = []
+
     for sample_id in sample_ids:
         if type(sample_id) is not int:
             raise TypeError(f"Expected integer sample ID, got {sample_id!r}")
 
         path = KIE_UNWARP_ROOT / str(sample_id) / "result.json"
         result = json.loads(path.read_text(encoding="utf-8-sig"))
-        nodes = result["closedset"]["nodes"]
-        counts = Counter(node["label_id"] for node in nodes)
-        n = counts[ITEM]
-        if not n or n != counts[PRICE] or counts[QUANTITY] not in (0, n):
-            continue
 
+        nodes = result["closedset"]["nodes"]
         regions = {r["region_id"]: r for r in result["regions"]}
+
         if len(regions) != len(result["regions"]):
             raise ValueError(f"{path}: duplicate OCR region ID")
 
         groups = {ITEM: [], QUANTITY: [], PRICE: []}
         seen = set()
+
         for node in nodes:
             label = node["label_id"]
+
             if label not in groups:
                 continue
+
             rid = node["region_id"]
+
             if rid in seen or rid not in regions:
                 raise ValueError(f"{path}: duplicate or missing region {rid}")
+
             seen.add(rid)
             groups[label].append(_compute_geometry(regions[rid]))
 
-        for boxes in groups.values():
-            boxes.sort(key=lambda box: (box.center[1], box.center[0], box.region_id))
+        n = len(groups[ITEM])
 
-        # Use the upper middle row for even counts, e.g. row 2 of 4.
+        if len(groups[PRICE]) != n or len(groups[QUANTITY]) not in (0, n):
+            raise ValueError(f"Sample {sample_id}: run validate_count() first")
+
+        if n == 0:
+            passed_ids.append(sample_id)
+            continue
+
+        for boxes in groups.values():
+            boxes.sort(
+                key=lambda box: (box.center[1], box.center[0], box.region_id)
+            )
+
         ref_idx = (n - 1) // 2
         items = groups[ITEM]
         passed = True
+
         for targets in (groups[PRICE], groups[QUANTITY]):
             if not targets:
                 continue
-            reference = _signed_distance(items[ref_idx], targets[ref_idx])
+
+            reference = _signed_distance(
+                items[ref_idx], targets[ref_idx]
+            )
+
             if any(
                 abs(_signed_distance(item, target) - reference) > THRESHOLD
                 for item, target in zip(items, targets, strict=True)
