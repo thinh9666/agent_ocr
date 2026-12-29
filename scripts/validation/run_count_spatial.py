@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.validation import count
+from src.validation.overlap import validate_overlap
 from src.validation.spatial_matching import validate_spatial
 
 
@@ -110,10 +111,14 @@ def main() -> None:
 
     spatial = empty | set(validate_spatial(spatial_ids))
 
+    # Only check overlap for samples that passed spatial validation.
+    overlap = set(validate_overlap(sorted(spatial)))
+
     # Phân loại kết quả
     groups = {
         "failure_count": failed,
-        "success_count/success_spatial": spatial,
+        "success_count/success_spatial/success_overlap": overlap,
+        "success_count/success_spatial/failure_overlap": spatial - overlap,
         "success_count/failure_spatial": set(passed) - spatial,
     }
 
@@ -151,6 +156,7 @@ def main() -> None:
     # Thống kê
     print(f"Total: {len(ids)}")
     print(f"success_count: {len(passed)}")
+    print(f"success_spatial: {len(spatial)}")
 
     for name, members in groups.items():
         print(f"{name}: {len(members)}")
