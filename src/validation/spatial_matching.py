@@ -20,6 +20,8 @@ class _BoxGeometry:
     center: tuple[float, float]
     normal: tuple[float, float]
     height: float
+    x_min: float
+    x_max: float
 
 
 def _compute_geometry(region: dict[str, Any]) -> _BoxGeometry:
@@ -51,7 +53,8 @@ def _compute_geometry(region: dict[str, Any]) -> _BoxGeometry:
     height = max(projections) - min(projections)
     if height <= 0:
         raise ValueError(f"Zero height in region {rid}")
-    return _BoxGeometry(rid, center, (nx, ny), height)
+    xs = [x for x, _ in points]
+    return _BoxGeometry(rid, center, (nx, ny), height, min(xs), max(xs))
 
 
 def _signed_distance(item: _BoxGeometry, target: _BoxGeometry) -> float:
@@ -117,6 +120,13 @@ def validate_spatial(sample_ids: list[int]) -> list[int]:
 
         ref_idx = (n - 1) // 2
         items = groups[ITEM]
+        # Reject any positive horizontal overlap in a matched item-price pair.
+        if any(
+            max(item.x_min, price.x_min) < min(item.x_max, price.x_max)
+            for item, price in zip(items, groups[PRICE], strict=True)
+        ):
+            continue
+
         passed = True
 
         for targets in (groups[PRICE], groups[QUANTITY]):
