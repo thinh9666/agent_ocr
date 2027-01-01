@@ -359,6 +359,9 @@ def extract_products(
             else:
                 warn("quantity_unresolved", "Quantity remains ambiguous.")
 
+        # Strip a standalone leading SKU/barcode after quantity extraction.
+        name = re.sub(r"^\s*\d{6,}\s+", "", name)
+
         if not name:
             warn("name_empty", "Empty product name.")
         products.append({
