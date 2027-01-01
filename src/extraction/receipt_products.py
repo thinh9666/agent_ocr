@@ -124,32 +124,12 @@ def _ocr_item_suffix(
 
 
 def _plain_item(text: str) -> tuple[Decimal, str] | None:
-    """Candidate leading quantity; receipt-level evidence is required."""
+    """Split the first numeric token from the remaining product name."""
     match = _PLAIN_PREFIX.fullmatch(text)
     if not match:
         return None
     token, name = match.groups()
-    if len(token.lstrip("+-").split(".")[0].split(",")[0]) > 3:
-        return None  # Long SKU/barcode: 10509 GROWER BUNCH.
-    if re.match(r"^COURSES?\b", name, re.I):
-        return None  # e.g. 3 COURSE WKDAY is a menu description.
-    if not any(ch.isalpha() for ch in name):
-        return None
-    # Reject another bare numeric token (e.g. 906 15 Mittelheimer Ries).
-    # Keep a second number when it is clearly a product size/fraction.
-    if re.match(r"^\d+\s", name):
-        return None
     return _quantity_number(token), name
-
-
-def _has_plain_quantity_style(texts: list[str]) -> bool:
-    """Conservative initial heuristic: >=2 and >=70% leading quantities."""
-    candidates = [_plain_item(text) for text in texts]
-    plausible = sum(
-        candidate is not None and abs(candidate[0]) <= 99
-        for candidate in candidates
-    )
-    return plausible >= 2 and plausible * 10 >= len(texts) * 7
 
 
 def _decimal_separator(price_texts: list[str]) -> str | None:
@@ -266,7 +246,6 @@ def extract_products(
 
     item_texts = [_normalize(region["text"]) for region in items]
     price_texts = [_normalize(region["text"]) for region in prices]
-    prefix_style = _has_plain_quantity_style(item_texts)
     separator = _decimal_separator(price_texts)
     products = []
 
@@ -306,15 +285,10 @@ def extract_products(
                 warn("quantity_conflict", "Label 11 and label 13 disagree.")
         elif plain:
             candidate, cleaned_name = plain
-            # Agreement with label 13 is useful evidence when a receipt
-            # has several prefix-style descriptions.
-            if (prefix_style or quantity == candidate) and abs(candidate) <= 99:
-                if quantity is None or quantity == candidate:
-                    quantity, name = candidate, cleaned_name
-                else:
-                    warn("quantity_conflict", "Leading number disagrees with label 13; kept name.")
-            elif not prefix_style and quantity is None:
-                warn("ambiguous_item_prefix", "Number may be quantity or part of item name.")
+            if quantity is None or quantity == candidate:
+                quantity, name = candidate, cleaned_name
+            else:
+                warn("quantity_conflict", "Leading number disagrees with label 13; kept name.")
 
         line_price = None
         try:
@@ -352,15 +326,12 @@ def extract_products(
             if (qty_text is None and not plain and not explicit
                     and not suspicious_suffix and not suspicious_price):
                 quantity = Decimal(1)
-            elif qty_text is None and plain and plain[0] == 1:
-                # Both ordinary single-item and prefix interpretations
-                # imply one; don't remove an uncertain name prefix.
-                quantity = Decimal(1)
             else:
                 warn("quantity_unresolved", "Quantity remains ambiguous.")
 
-        # Strip a standalone leading SKU/barcode after quantity extraction.
-        name = re.sub(r"^\s*\d{6,}\s+", "", name)
+        # Preserve the entire name after a successfully parsed plain prefix.
+        if not (plain and not explicit and quantity == plain[0]):
+            name = re.sub(r"^\s*\d{6,}\s+", "", name)
 
         if not name:
             warn("name_empty", "Empty product name.")
