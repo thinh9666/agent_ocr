@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 from src.validation import count
 from src.validation.overlap import validate_overlap
 from src.validation.spatial_matching import validate_spatial
+from src.validation.momentary import validate_momentary
 
 
 SOURCE = ROOT / "artifacts" / "kie_unwarp"
@@ -83,7 +84,7 @@ def main() -> None:
             f"Missing {len(missing)} files.\n{examples}"
         )
 
-    # Kiểm tra ảnh gốc
+    # Check original images
     originals = {i: original_image(i) for i in ids}
 
     for image in originals.values():
@@ -92,13 +93,13 @@ def main() -> None:
                 f"Missing raw WildReceipt image: {image}"
             )
 
-    # Count validation
+    # Stage 1: Count validation
     validate_count = getattr(count, "validate_count", fallback_count)
 
     passed = validate_count(ids)
     failed = set(ids) - set(passed)
 
-    # Spatial validation
+    # Stage 2: Spatial validation
     empty = {
         i for i in passed
         if label_counts(i)[11] == 0
@@ -111,18 +112,30 @@ def main() -> None:
 
     spatial = empty | set(validate_spatial(spatial_ids))
 
-    # Only check overlap for samples that passed spatial validation.
+    # Stage 3: Overlap validation
     overlap = set(validate_overlap(sorted(spatial)))
 
-    # Phân loại kết quả
+    # Stage 4: Monetary validation
+    momentary = set(validate_momentary(sorted(overlap)))
+
+    # Output groups
     groups = {
         "failure_count": failed,
-        "success_count/success_spatial/success_overlap": overlap,
-        "success_count/success_spatial/failure_overlap": spatial - overlap,
-        "success_count/failure_spatial": set(passed) - spatial,
+
+        "success_count/failure_spatial":
+            set(passed) - spatial,
+
+        "success_count/success_spatial/failure_overlap":
+            spatial - overlap,
+
+        "success_count/success_spatial/success_overlap/success_momentary":
+            momentary,
+
+        "success_count/success_spatial/success_overlap/failure_momentary":
+            overlap - momentary,
     }
 
-    # Backup kết quả cũ
+    # Backup previous output
     if OUTPUT.exists():
         backup = OUTPUT.with_name(
             f"count_backup_{uuid4().hex[:8]}"
@@ -131,7 +144,7 @@ def main() -> None:
         OUTPUT.rename(backup)
         print(f"Previous output saved in {backup}")
 
-    # Copy JSON, visualization và ảnh gốc
+    # Copy JSON, visualization and original images
     for name, members in groups.items():
         folder = OUTPUT / name
         folder.mkdir(parents=True)
@@ -153,13 +166,20 @@ def main() -> None:
                 dest / f"original{image.suffix}",
             )
 
-    # Thống kê
+    # Statistics
     print(f"Total: {len(ids)}")
-    print(f"success_count: {len(passed)}")
-    print(f"success_spatial: {len(spatial)}")
 
-    for name, members in groups.items():
-        print(f"{name}: {len(members)}")
+    print(f"success_count: {len(passed)}")
+    print(f"failure_count: {len(failed)}")
+
+    print(f"success_spatial: {len(spatial)}")
+    print(f"failure_spatial: {len(set(passed) - spatial)}")
+
+    print(f"success_overlap: {len(overlap)}")
+    print(f"failure_overlap: {len(spatial - overlap)}")
+
+    print(f"success_momentary: {len(momentary)}")
+    print(f"failure_momentary: {len(overlap - momentary)}")
 
 
 if __name__ == "__main__":
