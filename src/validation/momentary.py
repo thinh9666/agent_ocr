@@ -31,6 +31,19 @@ def _parse_money(
     text = re.sub(r"\b[TF]\d\b", "", text)
     text = re.sub(r"\d+(?:[.,]\d+)?\s*%\s*:", "", text)
 
+    currency = (
+        r"(?:[$€£₹¥₩₱]|USD|EUR|GBP|RM|RO|OMR|AED|Rs\.?|EC|Z|R)"
+    )
+
+    # OCR may replace the decimal separator in a zero amount with whitespace.
+    # Restrict recovery to zero so nonzero amounts stay ambiguous.
+    if not has_percentage and re.fullmatch(
+        rf"\s*(?:{currency}\s*)?0\s+00(?:\s*{currency})?\s*",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        return ZERO
+
     tokens = re.findall(r"\d+(?:[.,]\d+)*|[.,]\d+", text)
 
     if not tokens or len(set(tokens)) != 1 or "%" in text:
@@ -99,10 +112,6 @@ def _parse_money(
             )
 
     # Detect accounting-style negative amounts
-    currency = (
-        r"(?:[$€£₹¥₩₱]|USD|EUR|GBP|RM|RO|OMR|AED|Rs\.?|EC|Z|R)"
-    )
-
     accounting_negative = (
         not has_percentage
         and re.search(
