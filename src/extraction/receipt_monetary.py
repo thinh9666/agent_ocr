@@ -76,7 +76,11 @@ def _tax_type(
             sum_price + tax_before == subtotal
             and subtotal + tax_after + tip == total
         )
-        inclusive = sum_price == subtotal and subtotal + tip == total
+        # Subtotal may be shown before tax even when item prices include it.
+        inclusive = (
+            (sum_price == subtotal and subtotal + tip == total)
+            or (sum_price == subtotal + tax and sum_price + tip == total)
+        )
 
     # If both equations pass (e.g. zero tax), the type is ambiguous.
     # Direct reconciliation alone may also pass validation without proving
