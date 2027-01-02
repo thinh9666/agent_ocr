@@ -1,4 +1,4 @@
-"""Extract receipt metadata and products from monetary-validated receipts."""
+"""Extract receipt metadata, products and monetary fields from validated receipts."""
 
 import json
 import shutil
@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.extraction.receipt_metadata import extract_metadata
+from src.extraction.receipt_monetary import extract_monetary
 from src.extraction.receipt_products import extract_products
 
 SOURCE = (
@@ -62,7 +63,8 @@ def main() -> None:
                 "detail": str(exc),
             })
 
-        extracted = {**metadata, "product": products}
+        monetary = extract_monetary(result, issues=issues)
+        extracted = {**metadata, "product": products, **monetary}
         prepared.append((sample.name, visualization, originals[0], extracted, issues))
 
     # Build the new output separately so a failed copy does not overwrite
@@ -71,7 +73,17 @@ def main() -> None:
     staging = OUTPUT.with_name(f"extraction_tmp_{uuid4().hex[:8]}")
     staging.mkdir()
 
-    counts = {"phone": 0, "date": 0, "time": 0}
+    counts = {
+        "phone": 0,
+        "date": 0,
+        "time": 0,
+        "subtotal": 0,
+        "tip": 0,
+        "total": 0,
+    }
+    receipts_with_tax = 0
+    fully_parsed_tax_receipts = 0
+    resolved_tax_types = 0
     product_count = 0
     product_fields = {
         "product_name": 0,
@@ -97,6 +109,12 @@ def main() -> None:
 
             for field in counts:
                 counts[field] += extracted[field] is not None
+
+            tax_values = extracted["tax"]
+            if tax_values:
+                receipts_with_tax += 1
+                fully_parsed_tax_receipts += all(value is not None for value in tax_values)
+            resolved_tax_types += extracted["tax_type"] is not None
 
             if issues:
                 receipts_with_issues += 1
@@ -135,6 +153,8 @@ def main() -> None:
     print(f"Total: {len(samples)}")
     for field, count in counts.items():
         print(f"{field}: {count}/{len(samples)}")
+    print(f"Tax parsed (receipts with tax): {fully_parsed_tax_receipts}/{receipts_with_tax}")
+    print(f"Tax type resolved: {resolved_tax_types}/{receipts_with_tax}")
     print(f"Product rows: {product_count}")
     for field, count in product_fields.items():
         print(f"{field}: {count}/{product_count}")
@@ -145,3 +165,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
