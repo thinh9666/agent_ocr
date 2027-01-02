@@ -9,6 +9,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from src.extraction.receipt_currency import extract_currency
 from src.extraction.receipt_metadata import extract_metadata
 from src.extraction.receipt_monetary import extract_monetary
 from src.extraction.receipt_products import extract_products
@@ -64,7 +65,8 @@ def main() -> None:
             })
 
         monetary = extract_monetary(result, issues=issues)
-        extracted = {**metadata, "product": products, **monetary}
+        currency = extract_currency(result, issues=issues)
+        extracted = {**metadata, "currency": currency, "product": products, **monetary}
         prepared.append((sample.name, visualization, originals[0], extracted, issues))
 
     # Build the new output separately so a failed copy does not overwrite
@@ -77,6 +79,7 @@ def main() -> None:
         "phone": 0,
         "date": 0,
         "time": 0,
+        "currency": 0,
         "subtotal": 0,
         "tip": 0,
         "total": 0,
@@ -165,4 +168,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
