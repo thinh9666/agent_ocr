@@ -47,6 +47,18 @@ _AT_SUFFIX = re.compile(
     rf"(?:{_CURRENCY}\s*)?({_AMOUNT})\s*\)?$", re.I
 )
 _X_SUFFIX = re.compile(rf"^(.+?)\s+[x×]\s*({_Q})$", re.I)
+_QTY_SUFFIX = re.compile(rf"^(.+?)\s+\(?QTY\s*[:=]?\s*({_Q})\s*\)?$", re.I)
+_AT_PREFIX = re.compile(
+    rf"^({_Q})\s*@\s*(?:{_CURRENCY}\s*)?({_AMOUNT})\s+(.+)$", re.I
+)
+_MARKED_PRICE_SUFFIX = re.compile(
+    rf"^(.+?)\s*(?:\(\s*)?[@à]\s*(?:{_CURRENCY}\s*)?({_AMOUNT})\s*\)?$", re.I
+)
+_CURRENCY_PRICE_SUFFIX = re.compile(
+    rf"^(.+?)\s+(?:[$€£₹¥₩₱]|USD|EUR|GBP|Rs\.?)\s*({_AMOUNT})$", re.I
+)
+_BARE_PRICE_SUFFIX = re.compile(r"^(.+?)\s+(\d+[.,]\d{2})$")
+_BARE_COUNT_SUFFIX = re.compile(r"^(.+?)\s+(\d{1,3})$")
 _OCR_AT_SUFFIX = re.compile(
     rf"^(.+?)\s*\(\s*({_Q})\s+([0OeEo6]?{_AMOUNT})\s*\)?$"
 )
@@ -105,12 +117,22 @@ def _explicit_item(text: str) -> tuple[Decimal, str] | None:
     match = _AT_SUFFIX.fullmatch(text)
     if match:
         return _quantity_number(match[2]), match[1].strip()
+    match = _AT_PREFIX.fullmatch(text)
+    if match:
+        return _quantity_number(match[1]), match[3].strip()
     match = _X_PREFIX.fullmatch(text)
     if match:
         return _quantity_number(match[1]), match[2].strip()
-    match = _X_SUFFIX.fullmatch(text)
+    match = _QTY_SUFFIX.fullmatch(text)
     if match:
         return _quantity_number(match[2]), match[1].strip()
+    match = _X_SUFFIX.fullmatch(text)
+    if match:
+        # A long integer following X can be a barcode rather than quantity.
+        token = match[2]
+        if len(token.lstrip("+-").split(".")[0].split(",")[0]) > 3:
+            return None
+        return _quantity_number(token), match[1].strip()
     return None
 
 
@@ -227,6 +249,60 @@ def _price_parts(
     raise ValueError(f"Unrecognized product price: {text!r}")
 
 
+def _item_price_cleanup(
+    text: str,
+    quantity: Decimal | None,
+    price_text: str,
+    separator: str | None,
+) -> tuple[str, tuple[Decimal, str] | None]:
+    """Remove embedded unit price without adding a price field to the item.
+
+    Explicit quantity + price forms are handled by _explicit_item. A bare
+    suffix is removed only when there is supporting quantity/price evidence.
+    """
+    explicit = _explicit_item(text)
+    if explicit and (_AT_PREFIX.fullmatch(text) or _AT_SUFFIX.fullmatch(text)):
+        return text, explicit
+
+    marked = _MARKED_PRICE_SUFFIX.fullmatch(text)
+    currency = _CURRENCY_PRICE_SUFFIX.fullmatch(text)
+    bare = _BARE_PRICE_SUFFIX.fullmatch(text)
+    match = marked or currency or bare
+    if match:
+        name, raw_unit = match.groups()
+        name = name.strip()
+        try:
+            _, _, line_total = _price_parts(price_text, separator)
+            unit = _single_money(raw_unit, separator)
+        except ValueError:
+            line_total = unit = None
+
+        # A bare number just before @ can represent a trailing quantity
+        # (e.g. Rice 2 @ 3.00), or part of a product name (e.g. Wine 12).
+        prefix = _explicit_item(name) or _plain_item(name)
+        suffix = _BARE_COUNT_SUFFIX.fullmatch(name) if marked and not prefix else None
+        if suffix:
+            candidate = _quantity_number(suffix[2])
+            if candidate == quantity or (
+                unit is not None and unit != 0 and candidate * unit == line_total
+            ):
+                return name, (candidate, suffix[1].strip())
+
+        if marked or currency:
+            return name, None
+
+        # Bare trailing decimals also appear as sizes (e.g. Cola 0,31).
+        # Require a match to the recorded line price, rather than stripping
+        # every decimal, and preserve the product descriptor otherwise.
+        count = quantity if quantity is not None else (prefix[0] if prefix else Decimal(1))
+        if unit is not None and unit >= 1 and (
+            unit == line_total or count * unit == line_total
+        ):
+            return name, None
+
+    return text, None
+
+
 def _center_y(region: dict) -> float:
     return (region["bbox"][1] + region["bbox"][3]) / 2
 
@@ -289,8 +365,16 @@ def extract_products(
         if qty_text is not None and quantity is None:
             warn("quantity_13_unparsed", "Cannot confidently parse label 13.")
 
-        explicit = _explicit_item(name)
+        name, embedded_item = _item_price_cleanup(name, quantity, price_text, separator)
+        explicit = embedded_item or _explicit_item(name)
         plain = _plain_item(name)
+
+        # An unmarked trailing integer is ambiguous. Only split it when
+        # label 13 corroborates it, and never override a leading quantity.
+        if not explicit and not plain and quantity is not None:
+            suffix = _BARE_COUNT_SUFFIX.fullmatch(name)
+            if suffix and _quantity_number(suffix[2]) == quantity:
+                explicit = quantity, suffix[1].strip()
 
         if explicit:
             candidate, cleaned_name = explicit
@@ -298,6 +382,8 @@ def extract_products(
                 quantity, name = candidate, cleaned_name
             else:
                 warn("quantity_conflict", "Label 11 and label 13 disagree.")
+                # Explicit markers identify metadata even when label 13 wins.
+                name = cleaned_name
         elif plain:
             candidate, cleaned_name = plain
             if quantity is None or quantity == candidate:
@@ -360,3 +446,4 @@ def extract_products(
         })
 
     return products
+
