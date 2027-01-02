@@ -22,13 +22,26 @@ ITEM, QUANTITY, PRICE = 11, 13, 15
 
 # A quantity may have a fractional part (e.g. 0.482 kg or 21.026 GAL).
 _Q = r"[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
-_UNIT = r"(?:kg|g|lb|lbs|1b|1bs|oz|gallons?|gal|l|ml|cl|pc|pcs|pk|bt|tn|ea|ct)"
+# Distinguish physical measurements from count units (pcs, ea, etc.).
+_MEASURE_UNIT = (
+    r"(?:mg|g|kg|[µμu]g|milligrams?|grams?|kilograms?|"
+    r"lbs?|1bs?|pounds?|oz|ounces?|"
+    r"fl\.?\s*oz|fluid\s+ounces?|"
+    r"ml|cl|dl|l|millilit(?:er|re)s?|centilit(?:er|re)s?|"
+    r"decilit(?:er|re)s?|lit(?:er|re)s?|"
+    r"gallons?|gal|quarts?|qt|pints?|pt)"
+)
+_UNIT = rf"(?:{_MEASURE_UNIT}\.?|pcs?|pk|bt|tn|ea|ct)"
+_MEASURE_PREFIX = re.compile(rf"^{_Q}\s*{_MEASURE_UNIT}(?!\w)", re.I)
 _AMOUNT = r"(?:\d+(?:[.,]\d+)*|[.,]\d+)"
 _CURRENCY = r"(?:EC\$|ECS|USD\$|USD|EUR|GBP|AED|OMR|VND|PHP|RM|RO|EC|Rs\.?|HKD|SGD|R|S|E|[$€£₹¥₩₱])"
 # Suffixes observed on WildReceipt item prices (tax/category codes).
 _PRICE_CODE = r"(?:[A-Z]|FB|TF|SR|FS|TFW|FT|TL|FA|NF|VW|VA|[TFNS]\d)"
 
-_X_PREFIX = re.compile(rf"^({_Q})\s*[x×]\s*((?![x×])[^\W\d_].*)$", re.I)
+_X_PREFIX = re.compile(
+    rf"^({_Q})\s*[x×]\s*((?![x×])[^\W\d_].*|"
+    rf"{_Q}\s*{_MEASURE_UNIT}(?!\w).*)$", re.I
+)
 _AT_SUFFIX = re.compile(
     rf"^(.+?)\s*\(\s*({_Q})\s*@\s*"
     rf"(?:{_CURRENCY}\s*)?({_AMOUNT})\s*\)?$", re.I
@@ -124,7 +137,9 @@ def _ocr_item_suffix(
 
 
 def _plain_item(text: str) -> tuple[Decimal, str] | None:
-    """Split the first numeric token from the remaining product name."""
+    """Split a leading count, but preserve measurements in the item name."""
+    if _MEASURE_PREFIX.match(text):
+        return None
     match = _PLAIN_PREFIX.fullmatch(text)
     if not match:
         return None
